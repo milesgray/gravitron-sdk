@@ -27,7 +27,7 @@ from gravitron_sdk.connections.agentapi_connection import (
 )
 from gravitron_sdk.connections.transcript_streamer import TranscriptStreamer
 from gravitron_sdk.context7 import Context7Client
-from gravitron_sdk.models import AgyExecutionResponse, AgyUsageResponse, ModelTier
+from gravitron_sdk.models import ModelTier
 from gravitron_sdk.triggers import (
     TriggerContext,
     every,
@@ -50,8 +50,6 @@ _GRAVITRON_EXPORTS = [
     "AgentAPIConnectionStrategy",
     "AgentAPIConnection",
     "AgentAPIClient",
-    "AgyExecutionResponse",
-    "AgyUsageResponse",
     "ModelTier",
     "resolve_live_antigravity_env",
     "TranscriptStreamer",

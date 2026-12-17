@@ -5,7 +5,7 @@ Complies with rules/pydantic-models.md.
 """
 
 from enum import Enum
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 import time
 import uuid
 from pydantic import BaseModel, ConfigDict, Field
@@ -111,3 +111,15 @@ class GlobalTelemetrySummary(BaseModel):
     active_tokens_per_minute: float = Field(default=0.0, ge=0.0)
     active_calls_per_minute: float = Field(default=0.0, ge=0.0)
     plugin_summaries: List[PluginQuotaSummary] = Field(default_factory=list)
+
+
+class AgyUsageResponse(BaseModel):
+    """Parsed response schema returned by `agy usage --json`."""
+    model_config = ConfigDict(extra="ignore")
+
+    success: bool = Field(..., description="True if `agy usage --json` returned a valid SUCCESS payload")
+    status: str = Field(default="", description="Top-level status field from `agy usage --json`")
+    groups: List[Dict[str, Any]] = Field(default_factory=list, description="Model quota group entries")
+    raw_json: Dict[str, Any] = Field(default_factory=dict, description="Unmodified JSON payload from agy")
+    error: Optional[str] = Field(default=None, description="Error message if execution or parsing failed")
+    returncode: int = Field(default=0, description="Process return code")

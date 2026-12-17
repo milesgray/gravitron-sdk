@@ -112,30 +112,6 @@ class ConversationMetadata(BaseModel):
     raw_json: Dict[str, Any] = Field(default_factory=dict, description="Raw metadata payload returned by the CLI")
 
 
-class AgyExecutionResponse(BaseModel):
-    """Standardized response schema for local `agy` CLI invocations."""
-    model_config = ConfigDict(extra="ignore")
-
-    success: bool = Field(..., description="True if agy CLI exited cleanly with code 0")
-    output: str = Field(default="", description="Captured stdout text from agy")
-    stderr: str = Field(default="", description="Captured stderr text from agy")
-    error: Optional[str] = Field(default=None, description="Error message if execution failed")
-    returncode: int = Field(default=0, description="Process return code")
-    duration_ms: float = Field(default=0.0, description="Execution duration in milliseconds")
-
-
-class AgyUsageResponse(BaseModel):
-    """Parsed response schema returned by `agy usage --json`."""
-    model_config = ConfigDict(extra="ignore")
-
-    success: bool = Field(..., description="True if `agy usage --json` returned a valid SUCCESS payload")
-    status: str = Field(default="", description="Top-level status field from `agy usage --json`")
-    groups: List[Dict[str, Any]] = Field(default_factory=list, description="Model quota group entries")
-    raw_json: Dict[str, Any] = Field(default_factory=dict, description="Unmodified JSON payload from agy")
-    error: Optional[str] = Field(default=None, description="Error message if execution or parsing failed")
-    returncode: int = Field(default=0, description="Process return code")
-
-
 class AgentAPISessionMode(str, Enum):
     """Session continuation mode for AgentAPI connections."""
     CREATE_ONLY = "create_only"

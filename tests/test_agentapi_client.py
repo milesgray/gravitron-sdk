@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Tests for AgentAPIClient binary discovery, AgentAPI commands, and AGY CLI routing."""
+"""Tests for AgentAPIClient binary discovery and AgentAPI commands."""
 
 import json
 import os
 import socket
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import patch
 
 from gravitron_sdk.client import AgentAPIClient, resolve_live_antigravity_env
 from gravitron_sdk.models import ModelTier
+from gravitron_sdk.telemetry.quota import fetch_agy_usage
 
 
 def test_is_runnable_binary_skips_stale_wrapper(tmp_path: Path):
@@ -62,12 +63,12 @@ def test_resolve_live_antigravity_env_refreshes_stale_port(tmp_path: Path):
         srv.close()
 
 
-def test_agentapi_client_new_conversation_send_and_metadata_with_runner():
+def test_agentapi_client_new_conversation_send_and_metadata():
     recorded = []
     cid = "11111111-2222-3333-4444-555555555555"
 
-    def runner(cmd, cwd, timeout):
-        recorded.append((list(cmd), cwd, timeout))
+    def fake_run(cmd, **kwargs):
+        recorded.append((list(cmd), kwargs.get("cwd")))
         if cmd[1] == "new-conversation":
             return subprocess.CompletedProcess(cmd, 0, stdout=f"Started {cid}\n", stderr="")
         if cmd[1] == "get-conversation-metadata":
@@ -84,43 +85,38 @@ def test_agentapi_client_new_conversation_send_and_metadata_with_runner():
             return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
 
-    client = AgentAPIClient(binary_path="/mock/agentapi", command_runner=runner)
-    res = client.new_conversation("Hello", model=ModelTier.PRO, title="T", cwd="/tmp/repo", timeout_seconds=30)
-    assert res.success is True
-    assert res.conversation_id == cid
-    assert recorded[0][0] == ["/mock/agentapi", "new-conversation", "--model=pro", "--title=T", "Hello"]
-    assert recorded[0][1] == "/tmp/repo"
+    with patch("gravitron_sdk.client.subprocess.run", side_effect=fake_run):
+        client = AgentAPIClient(binary_path="/mock/agentapi")
+        res = client.new_conversation("Hello", model=ModelTier.PRO, title="T", cwd="/tmp/repo", timeout_seconds=30)
+        assert res.success is True
+        assert res.conversation_id == cid
+        assert recorded[0] == (
+            ["/mock/agentapi", "new-conversation", "--model=pro", "--title=T", "Hello"],
+            "/tmp/repo",
+        )
 
-    msg = client.send_message(cid, "Next", title="Step", as_user=True, cwd="/tmp/repo")
-    assert msg.success is True
-    assert recorded[1][0] == ["/mock/agentapi", "send-message", "--as-user", "--title=Step", cid, "Next"]
+        msg = client.send_message(cid, "Next", title="Step", as_user=True, cwd="/tmp/repo")
+        assert msg.success is True
+        assert recorded[1] == (
+            ["/mock/agentapi", "send-message", "--as-user", "--title=Step", cid, "Next"],
+            "/tmp/repo",
+        )
 
-    meta = client.get_metadata(cid)
-    assert meta is not None
-    assert meta.title == "Codebase Architect"
-    assert meta.workspaces[0].workspaceFolderAbsoluteUri == "file:///tmp/repo"
+        meta = client.get_metadata(cid)
+        assert meta is not None
+        assert meta.title == "Codebase Architect"
+        assert meta.workspaces[0].workspaceFolderAbsoluteUri == "file:///tmp/repo"
 
 
-def test_agentapi_client_agy_usage_and_print(tmp_path: Path):
-    def runner(cmd, **kwargs):
-        if cmd[1:] == ["usage", "--json"]:
-            payload = {
-                "status": "SUCCESS",
-                "command": {"data": {"groups": [{"name": "Gemini", "windows": []}]}},
-            }
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout="model answer", stderr="")
-
-    client = AgentAPIClient(agy_binary_path="/mock/agy", command_runner=runner)
-    usage = client.get_agy_usage()
-    assert usage.success is True
-    assert len(usage.groups) == 1
-
-    print_res = client.run_agy_print("hi", model="gemini-3.8-flash-medium", use_flag_prompt=True)
-    assert print_res.success is True
-    assert print_res.output == "model answer"
-
-    mock_popen = MagicMock()
-    opened = client.open_in_agy(tmp_path / "demo.py", line=42, popen=mock_popen)
-    assert opened is True
-    mock_popen.assert_called_once()
+def test_fetch_agy_usage_utility():
+    payload = {
+        "status": "SUCCESS",
+        "command": {"data": {"groups": [{"name": "Gemini", "windows": []}]}},
+    }
+    with patch(
+        "gravitron_sdk.telemetry.quota.subprocess.run",
+        return_value=subprocess.CompletedProcess(["/mock/agy", "usage", "--json"], 0, stdout=json.dumps(payload), stderr=""),
+    ):
+        usage = fetch_agy_usage(binary_path="/mock/agy")
+        assert usage.success is True
+        assert len(usage.groups) == 1
