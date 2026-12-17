@@ -8,15 +8,17 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from google.antigravity import types
 from gravitron_sdk import (
     Agent,
     AgentAPIAgentConfig,
+    AgentAPIClient,
     AgentAPIConnection,
     AgentAPIConnectionStrategy,
     Context7Client,
+    FakeProcessRunner,
+    ProcessResult,
     TranscriptStreamer,
 )
 from gravitron_sdk.models import ModelTier, TranscriptStepRecord
@@ -85,7 +87,6 @@ class TestTranscriptStreamer(unittest.IsolatedAsyncioTestCase):
     async def test_stream_steps_from_file(self):
         streamer = TranscriptStreamer(self.conv_id, self.app_data_dir, poll_interval=0.01)
 
-        # Write lines to transcript
         records = [
             {"step_index": 1, "source": "USER", "type": "USER_INPUT", "status": "DONE", "content": "Hello"},
             {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Hi there!"},
@@ -95,7 +96,7 @@ class TestTranscriptStreamer(unittest.IsolatedAsyncioTestCase):
                 f.write(json.dumps(r) + "\n")
 
         stop_event = asyncio.Event()
-        stop_event.set()  # Stop immediately after draining
+        stop_event.set()
 
         steps = []
         async for step in streamer.stream_steps(stop_event):
@@ -107,42 +108,122 @@ class TestTranscriptStreamer(unittest.IsolatedAsyncioTestCase):
 
 
 class TestAgentAPIConnection(unittest.IsolatedAsyncioTestCase):
-    """Tests for the AgentAPIConnection command builder and turn lifecycle."""
+    """Tests for AgentAPIConnection turn lifecycle and trigger delegation."""
 
-    def test_command_generation(self):
+    async def test_send_extracts_conversation_id_and_refreshes_env(self):
+        cid = "12345678-1234-1234-1234-123456789abc"
+        runner = FakeProcessRunner(
+            responses=[
+                ProcessResult(returncode=0, stdout=f"Started session: {cid}\n"),
+                ProcessResult(returncode=0, stdout="Follow-up ok\n"),
+            ]
+        )
+        client = AgentAPIClient(
+            binary_path="/mock/bin/agentapi",
+            runner=runner,
+            env_resolver=lambda: {"ANTIGRAVITY_LS_ADDRESS": "localhost:5150"},
+            enable_telemetry=False,
+        )
         conn = AgentAPIConnection(
             binary_path="/mock/bin/agentapi",
             app_data_dir=Path("/mock/app"),
             model_tier="flash",
             title="Test Session",
+            client=client,
         )
-        new_cmd = conn._build_new_conversation_cmd("Analyze this code")
-        self.assertEqual(new_cmd, ["/mock/bin/agentapi", "new-conversation", "--model=flash", "--title=Test Session", "Analyze this code"])
 
-        send_cmd = conn._build_send_message_cmd("conv-uuid", "Next step")
-        self.assertEqual(send_cmd, ["/mock/bin/agentapi", "send-message", "--title=Test Session", "conv-uuid", "Next step"])
+        await conn.send("Initialize agent")
+        await conn.wait_for_idle()
 
-    @patch("asyncio.create_subprocess_exec")
-    async def test_send_and_conversation_id_extraction(self, mock_subprocess):
-        mock_proc = AsyncMock()
-        mock_proc.communicate.return_value = (
-            b"Started session: 12345678-1234-1234-1234-123456789abc\n",
-            b"",
+        self.assertEqual(conn.conversation_id, cid)
+        self.assertTrue(conn.is_idle)
+        self.assertEqual(conn._last_turn_stop_reason, types.StopReason.UNSPECIFIED)
+        self.assertEqual(
+            runner.invocations[0].cmd,
+            ["/mock/bin/agentapi", "new-conversation", "--model=flash", "--title=Test Session", "Initialize agent"],
         )
-        mock_proc.returncode = 0
-        mock_subprocess.return_value = mock_proc
+        self.assertEqual(runner.invocations[0].env, {"ANTIGRAVITY_LS_ADDRESS": "localhost:5150"})
 
+        await conn.send("Next step")
+        await conn.wait_for_idle()
+        self.assertEqual(
+            runner.invocations[1].cmd,
+            ["/mock/bin/agentapi", "send-message", "--title=Test Session", cid, "Next step"],
+        )
+
+    async def test_send_trigger_notification_delegates_to_client(self):
+        cid = "12345678-1234-1234-1234-123456789abc"
+        runner = FakeProcessRunner(responses=[ProcessResult(returncode=0, stdout="delivered")])
+        client = AgentAPIClient(
+            binary_path="/mock/bin/agentapi",
+            runner=runner,
+            env_resolver=lambda: {"ANTIGRAVITY_LS_ADDRESS": "localhost:6060"},
+            enable_telemetry=False,
+        )
         conn = AgentAPIConnection(
             binary_path="/mock/bin/agentapi",
             app_data_dir=Path("/mock/app"),
+            title="Trigger Session",
+            conversation_id=cid,
+            client=client,
         )
-        await conn.send("Initialize agent")
-        # Allow monitor task to run
-        await asyncio.sleep(0.05)
 
-        self.assertEqual(conn.conversation_id, "12345678-1234-1234-1234-123456789abc")
+        await conn.send_trigger_notification("File changed")
+        self.assertEqual(len(runner.invocations), 1)
+        self.assertEqual(
+            runner.invocations[0].cmd,
+            ["/mock/bin/agentapi", "send-message", "--title=Trigger Session", cid, "File changed"],
+        )
+        self.assertEqual(runner.invocations[0].env, {"ANTIGRAVITY_LS_ADDRESS": "localhost:6060"})
+
+        empty_conn = AgentAPIConnection(
+            binary_path="/mock/bin/agentapi",
+            app_data_dir=Path("/mock/app"),
+            runner=runner,
+            enable_telemetry=False,
+        )
+        await empty_conn.send_trigger_notification("Ignored")
+        self.assertEqual(len(runner.invocations), 1)
+
+    async def test_timeout_and_nonzero_exit_handling(self):
+        runner = FakeProcessRunner(
+            responses=[
+                ProcessResult(returncode=124, timed_out=True),
+                ProcessResult(returncode=1, stderr="execution failed"),
+            ]
+        )
+        conn = AgentAPIConnection(
+            binary_path="/mock/bin/agentapi",
+            app_data_dir=Path("/mock/app"),
+            timeout_seconds=10,
+            runner=runner,
+            enable_telemetry=False,
+        )
+
+        await conn.send("Slow prompt")
+        await conn.wait_for_idle()
+        self.assertTrue(conn.is_idle)
+        self.assertEqual(conn._last_turn_stop_reason, types.StopReason.MAX_MODEL_CALLS_EXCEEDED)
+
+        await conn.send("Failing prompt")
+        await conn.wait_for_idle()
         self.assertTrue(conn.is_idle)
         self.assertEqual(conn._last_turn_stop_reason, types.StopReason.UNSPECIFIED)
+
+    async def test_cancel_inflight_turn(self):
+        runner = FakeProcessRunner(delay_seconds=1.0)
+        conn = AgentAPIConnection(
+            binary_path="/mock/bin/agentapi",
+            app_data_dir=Path("/mock/app"),
+            runner=runner,
+            enable_telemetry=False,
+        )
+
+        await conn.send("Long running")
+        await asyncio.sleep(0.01)
+        self.assertFalse(conn.is_idle)
+        await conn.cancel()
+        self.assertTrue(conn.is_idle)
 
 
 class TestContext7Client(unittest.TestCase):

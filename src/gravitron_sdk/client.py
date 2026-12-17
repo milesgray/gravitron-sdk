@@ -7,18 +7,15 @@ live language server environment resolution, and structured JSON response parsin
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
 import re
 import shutil
 import socket
-import subprocess
-import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar, Union
 
 from pydantic import BaseModel
 
@@ -29,6 +26,12 @@ from gravitron_sdk.models import (
     ModelTier,
     SendMessageResponse,
     WorkspaceMetadata,
+)
+from gravitron_sdk.process_runner import (
+    ProcessInvocation,
+    ProcessResult,
+    ProcessRunner,
+    SubprocessRunner,
 )
 from gravitron_sdk.telemetry import TelemetryCollector, TelemetryEventStatus
 
@@ -123,8 +126,24 @@ def resolve_live_antigravity_env(
 class AgentAPIClient:
     """Strongly typed client for interacting with the Antigravity `agentapi` binary."""
 
-    def __init__(self, binary_path: Optional[str] = None):
-        self._binary_path: Optional[str] = binary_path or self._resolve_binary_path()
+    def __init__(
+        self,
+        binary_path: Optional[str] = None,
+        runner: Optional[ProcessRunner] = None,
+        env_resolver: Optional[Callable[[], Dict[str, str]]] = None,
+        enable_telemetry: bool = True,
+        plugin_slug: str = "agentapi",
+        agent_id: Optional[str] = None,
+    ):
+        self._binary_path: Optional[str] = binary_path or self.resolve_binary_path()
+        self._uses_default_runner = runner is None
+        self._runner: ProcessRunner = runner if runner is not None else SubprocessRunner()
+        self._env_resolver: Callable[[], Dict[str, str]] = (
+            env_resolver if env_resolver is not None else resolve_live_antigravity_env
+        )
+        self._enable_telemetry = enable_telemetry
+        self._plugin_slug = plugin_slug
+        self._agent_id = agent_id
 
     def _record_telemetry(
         self,
@@ -135,17 +154,23 @@ class AgentAPIClient:
         conversation_id: Optional[str] = None,
         profile: Optional[str] = None,
         success: bool = True,
+        timed_out: bool = False,
         error: Optional[str] = None,
     ) -> None:
         """Internal hook to log telemetry events and agent history if subsystem is present."""
-        if TelemetryCollector is None:
+        if not self._enable_telemetry or TelemetryCollector is None:
             return
         try:
-            agent_id = profile or "default"
-            status = TelemetryEventStatus.SUCCESS if success else TelemetryEventStatus.ERROR
+            agent_id = self._agent_id or profile or "default"
+            if timed_out:
+                status = TelemetryEventStatus.TIMEOUT
+            elif success:
+                status = TelemetryEventStatus.SUCCESS
+            else:
+                status = TelemetryEventStatus.ERROR
             model_tier = str(getattr(model, "value", model))
             TelemetryCollector.get_instance().record_turn(
-                plugin_slug="agentapi",
+                plugin_slug=self._plugin_slug,
                 agent_id=agent_id,
                 conversation_id=conversation_id or "",
                 model_tier=model_tier,
@@ -158,7 +183,7 @@ class AgentAPIClient:
             if AgentHistoryManager is not None and conversation_id:
                 AgentHistoryManager.get_instance().record_turn(
                     conversation_id=conversation_id,
-                    plugin_slug="agentapi",
+                    plugin_slug=self._plugin_slug,
                     agent_id=agent_id,
                     source="model" if success else "system",
                     content=output or (error or ""),
@@ -171,7 +196,7 @@ class AgentAPIClient:
     @property
     def binary_path(self) -> str:
         if not self._binary_path:
-            resolved = self._resolve_binary_path()
+            resolved = self.resolve_binary_path()
             if not resolved:
                 raise FileNotFoundError(
                     "Could not locate the 'agentapi' binary. Ensure Antigravity IDE is installed."
@@ -202,7 +227,7 @@ class AgentAPIClient:
         return True
 
     @staticmethod
-    def _resolve_binary_path() -> Optional[str]:
+    def resolve_binary_path() -> Optional[str]:
         """Resolves a runnable executable path to `agentapi`, skipping stale wrappers."""
         candidates: List[Path] = []
         env_path = os.environ.get("AGENTAPI_BINARY_PATH")
@@ -243,15 +268,10 @@ class AgentAPIClient:
 
         return None
 
-    @staticmethod
-    def _is_subprocess_blocked_in_tests(*, is_async: bool = False) -> bool:
-        if os.environ.get("DISABLE_AGENTAPI") == "1" or "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"):
-            from unittest.mock import AsyncMock, Mock
+    _resolve_binary_path = resolve_binary_path
 
-            if is_async:
-                return not isinstance(asyncio.create_subprocess_exec, (Mock, AsyncMock))
-            return not isinstance(subprocess.run, Mock)
-        return False
+    def _is_disabled(self) -> bool:
+        return self._uses_default_runner and os.environ.get("DISABLE_AGENTAPI") == "1"
 
     def _build_new_conversation_cmd(
         self,
@@ -284,6 +304,212 @@ class AgentAPIClient:
         cmd.extend([recipient_id, content])
         return cmd
 
+    def _prepare_invocation(
+        self,
+        cmd: List[str],
+        *,
+        cwd: Optional[str],
+        env: Optional[Dict[str, str]],
+        timeout_seconds: int,
+    ) -> ProcessInvocation:
+        proc_env = env if env is not None else self._env_resolver()
+        return ProcessInvocation(
+            cmd=cmd,
+            cwd=cwd,
+            env=proc_env,
+            timeout_seconds=timeout_seconds,
+        )
+
+    def _execute_sync(
+        self,
+        invocation: ProcessInvocation,
+    ) -> Tuple[Optional[ProcessResult], Optional[Exception], float]:
+        t0 = time.time()
+        try:
+            result = self._runner.run(invocation)
+            return result, None, (time.time() - t0) * 1000
+        except TimeoutError:
+            return ProcessResult(returncode=124, timed_out=True), None, (time.time() - t0) * 1000
+        except Exception as exc:
+            return None, exc, (time.time() - t0) * 1000
+
+    async def _execute_async(
+        self,
+        invocation: ProcessInvocation,
+    ) -> Tuple[Optional[ProcessResult], Optional[Exception], float]:
+        t0 = time.time()
+        try:
+            result = await self._runner.run_async(invocation)
+            return result, None, (time.time() - t0) * 1000
+        except TimeoutError:
+            return ProcessResult(returncode=124, timed_out=True), None, (time.time() - t0) * 1000
+        except Exception as exc:
+            return None, exc, (time.time() - t0) * 1000
+
+    def _finalize_conversation_response(
+        self,
+        *,
+        prompt: str,
+        model: Union[ModelTier, str],
+        profile: Optional[str],
+        timeout_seconds: int,
+        result: Optional[ProcessResult],
+        exc: Optional[Exception],
+        duration_ms: float,
+    ) -> ConversationResponse:
+        if exc is not None:
+            err_msg = str(exc)
+            self._record_telemetry(
+                prompt=prompt,
+                output="",
+                duration_ms=duration_ms,
+                model=model,
+                profile=profile,
+                success=False,
+                error=err_msg,
+            )
+            return ConversationResponse(success=False, error=err_msg)
+
+        assert result is not None
+        raw = result.stdout.strip()
+        err = result.stderr.strip()
+
+        if result.timed_out:
+            timeout_msg = f"agentapi new-conversation timed out after {timeout_seconds}s"
+            self._record_telemetry(
+                prompt=prompt,
+                output=raw,
+                duration_ms=duration_ms,
+                model=model,
+                profile=profile,
+                success=False,
+                timed_out=True,
+                error=timeout_msg,
+            )
+            return ConversationResponse(
+                success=False,
+                error=timeout_msg,
+                raw_output=raw,
+                timed_out=True,
+                returncode=result.returncode,
+            )
+
+        if result.returncode == 0:
+            cid = self._extract_conversation_id(raw)
+            self._record_telemetry(
+                prompt=prompt,
+                output=raw,
+                duration_ms=duration_ms,
+                model=model,
+                conversation_id=cid,
+                profile=profile,
+                success=True,
+            )
+            return ConversationResponse(
+                success=True,
+                conversation_id=cid,
+                output=raw,
+                raw_output=raw,
+                returncode=result.returncode,
+            )
+
+        err_msg = err or raw or f"Process exited with code {result.returncode}"
+        self._record_telemetry(
+            prompt=prompt,
+            output=raw,
+            duration_ms=duration_ms,
+            model=model,
+            profile=profile,
+            success=False,
+            error=err_msg,
+        )
+        return ConversationResponse(
+            success=False,
+            error=err_msg,
+            raw_output=raw,
+            returncode=result.returncode,
+        )
+
+    def _finalize_send_message_response(
+        self,
+        *,
+        recipient_id: str,
+        content: str,
+        timeout_seconds: int,
+        result: Optional[ProcessResult],
+        exc: Optional[Exception],
+        duration_ms: float,
+    ) -> SendMessageResponse:
+        if exc is not None:
+            err_msg = str(exc)
+            self._record_telemetry(
+                prompt=content,
+                output="",
+                duration_ms=duration_ms,
+                conversation_id=recipient_id,
+                success=False,
+                error=err_msg,
+            )
+            return SendMessageResponse(
+                success=False,
+                recipient_id=recipient_id,
+                error=err_msg,
+            )
+
+        assert result is not None
+        raw = result.stdout.strip()
+        err = result.stderr.strip()
+
+        if result.timed_out:
+            timeout_msg = f"agentapi send-message timed out after {timeout_seconds}s"
+            self._record_telemetry(
+                prompt=content,
+                output=raw,
+                duration_ms=duration_ms,
+                conversation_id=recipient_id,
+                success=False,
+                timed_out=True,
+                error=timeout_msg,
+            )
+            return SendMessageResponse(
+                success=False,
+                recipient_id=recipient_id,
+                error=timeout_msg,
+                timed_out=True,
+                returncode=result.returncode,
+            )
+
+        if result.returncode == 0:
+            self._record_telemetry(
+                prompt=content,
+                output=raw,
+                duration_ms=duration_ms,
+                conversation_id=recipient_id,
+                success=True,
+            )
+            return SendMessageResponse(
+                success=True,
+                recipient_id=recipient_id,
+                output=raw,
+                returncode=result.returncode,
+            )
+
+        err_msg = err or raw or f"Process exited with code {result.returncode}"
+        self._record_telemetry(
+            prompt=content,
+            output=raw,
+            duration_ms=duration_ms,
+            conversation_id=recipient_id,
+            success=False,
+            error=err_msg,
+        )
+        return SendMessageResponse(
+            success=False,
+            recipient_id=recipient_id,
+            error=err_msg,
+            returncode=result.returncode,
+        )
+
     def new_conversation(
         self,
         prompt: str,
@@ -295,89 +521,38 @@ class AgentAPIClient:
         env: Optional[Dict[str, str]] = None,
     ) -> ConversationResponse:
         """Starts a new agent conversation synchronously."""
-        if self._is_subprocess_blocked_in_tests(is_async=False):
+        if self._is_disabled():
             return ConversationResponse(
                 success=False,
                 error="AgentAPI execution disabled to prevent credit consumption",
             )
 
-        t0 = time.time()
         try:
             cmd = self._build_new_conversation_cmd(prompt, model, title, profile)
-            proc_env = env if env is not None else resolve_live_antigravity_env()
-            res = subprocess.run(
-                cmd,
-                cwd=cwd,
-                env=proc_env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
+            invocation = self._prepare_invocation(
+                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
             )
-            dur_ms = (time.time() - t0) * 1000
-            raw = (res.stdout or "").strip()
-            err = (res.stderr or "").strip()
+        except Exception as exc:
+            return self._finalize_conversation_response(
+                prompt=prompt,
+                model=model,
+                profile=profile,
+                timeout_seconds=timeout_seconds,
+                result=None,
+                exc=exc,
+                duration_ms=0.0,
+            )
 
-            if res.returncode == 0:
-                cid = self._extract_conversation_id(raw)
-                self._record_telemetry(
-                    prompt=prompt,
-                    output=raw,
-                    duration_ms=dur_ms,
-                    model=model,
-                    conversation_id=cid,
-                    profile=profile,
-                    success=True,
-                )
-                return ConversationResponse(
-                    success=True,
-                    conversation_id=cid,
-                    output=raw,
-                    raw_output=raw,
-                )
-            self._record_telemetry(
-                prompt=prompt,
-                output=raw,
-                duration_ms=dur_ms,
-                model=model,
-                profile=profile,
-                success=False,
-                error=err or raw,
-            )
-            return ConversationResponse(
-                success=False,
-                error=err or raw or f"Process exited with code {res.returncode}",
-                raw_output=raw,
-            )
-        except subprocess.TimeoutExpired:
-            dur_ms = (time.time() - t0) * 1000
-            self._record_telemetry(
-                prompt=prompt,
-                output="",
-                duration_ms=dur_ms,
-                model=model,
-                profile=profile,
-                success=False,
-                error=f"agentapi new-conversation timed out after {timeout_seconds}s",
-            )
-            return ConversationResponse(
-                success=False,
-                error=f"agentapi new-conversation timed out after {timeout_seconds}s",
-            )
-        except Exception as e:
-            dur_ms = (time.time() - t0) * 1000
-            self._record_telemetry(
-                prompt=prompt,
-                output="",
-                duration_ms=dur_ms,
-                model=model,
-                profile=profile,
-                success=False,
-                error=str(e),
-            )
-            return ConversationResponse(
-                success=False,
-                error=str(e),
-            )
+        result, exc, dur_ms = self._execute_sync(invocation)
+        return self._finalize_conversation_response(
+            prompt=prompt,
+            model=model,
+            profile=profile,
+            timeout_seconds=timeout_seconds,
+            result=result,
+            exc=exc,
+            duration_ms=dur_ms,
+        )
 
     async def new_conversation_async(
         self,
@@ -390,92 +565,38 @@ class AgentAPIClient:
         env: Optional[Dict[str, str]] = None,
     ) -> ConversationResponse:
         """Starts a new agent conversation asynchronously."""
-        if self._is_subprocess_blocked_in_tests(is_async=True):
+        if self._is_disabled():
             return ConversationResponse(
                 success=False,
                 error="AgentAPI execution disabled to prevent credit consumption",
             )
 
-        t0 = time.time()
         try:
             cmd = self._build_new_conversation_cmd(prompt, model, title, profile)
-            proc_env = env if env is not None else resolve_live_antigravity_env()
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                cwd=cwd,
-                env=proc_env,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            invocation = self._prepare_invocation(
+                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
             )
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(),
-                timeout=timeout_seconds,
+        except Exception as exc:
+            return self._finalize_conversation_response(
+                prompt=prompt,
+                model=model,
+                profile=profile,
+                timeout_seconds=timeout_seconds,
+                result=None,
+                exc=exc,
+                duration_ms=0.0,
             )
-            dur_ms = (time.time() - t0) * 1000
-            raw = stdout.decode("utf-8", errors="replace").strip()
-            err = stderr.decode("utf-8", errors="replace").strip()
 
-            if proc.returncode == 0:
-                cid = self._extract_conversation_id(raw)
-                self._record_telemetry(
-                    prompt=prompt,
-                    output=raw,
-                    duration_ms=dur_ms,
-                    model=model,
-                    conversation_id=cid,
-                    profile=profile,
-                    success=True,
-                )
-                return ConversationResponse(
-                    success=True,
-                    conversation_id=cid,
-                    output=raw,
-                    raw_output=raw,
-                )
-            self._record_telemetry(
-                prompt=prompt,
-                output=raw,
-                duration_ms=dur_ms,
-                model=model,
-                profile=profile,
-                success=False,
-                error=err or raw,
-            )
-            return ConversationResponse(
-                success=False,
-                error=err or raw or f"Process exited with code {proc.returncode}",
-                raw_output=raw,
-            )
-        except asyncio.TimeoutError:
-            dur_ms = (time.time() - t0) * 1000
-            self._record_telemetry(
-                prompt=prompt,
-                output="",
-                duration_ms=dur_ms,
-                model=model,
-                profile=profile,
-                success=False,
-                error=f"agentapi new-conversation timed out after {timeout_seconds}s",
-            )
-            return ConversationResponse(
-                success=False,
-                error=f"agentapi new-conversation timed out after {timeout_seconds}s",
-            )
-        except Exception as e:
-            dur_ms = (time.time() - t0) * 1000
-            self._record_telemetry(
-                prompt=prompt,
-                output="",
-                duration_ms=dur_ms,
-                model=model,
-                profile=profile,
-                success=False,
-                error=str(e),
-            )
-            return ConversationResponse(
-                success=False,
-                error=str(e),
-            )
+        result, exc, dur_ms = await self._execute_async(invocation)
+        return self._finalize_conversation_response(
+            prompt=prompt,
+            model=model,
+            profile=profile,
+            timeout_seconds=timeout_seconds,
+            result=result,
+            exc=exc,
+            duration_ms=dur_ms,
+        )
 
     def send_message(
         self,
@@ -488,87 +609,84 @@ class AgentAPIClient:
         as_user: bool = False,
     ) -> SendMessageResponse:
         """Sends a message to an ongoing conversation synchronously."""
-        if self._is_subprocess_blocked_in_tests(is_async=False):
+        if self._is_disabled():
             return SendMessageResponse(
                 success=False,
                 recipient_id=recipient_id,
                 error="AgentAPI execution disabled to prevent credit consumption",
             )
 
-        t0 = time.time()
         try:
             cmd = self._build_send_message_cmd(
                 recipient_id, content, title=title, as_user=as_user
             )
-            proc_env = env if env is not None else resolve_live_antigravity_env()
-            res = subprocess.run(
-                cmd,
-                cwd=cwd,
-                env=proc_env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
+            invocation = self._prepare_invocation(
+                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
             )
-            dur_ms = (time.time() - t0) * 1000
-            raw = (res.stdout or "").strip()
-            err = (res.stderr or "").strip()
+        except Exception as exc:
+            return self._finalize_send_message_response(
+                recipient_id=recipient_id,
+                content=content,
+                timeout_seconds=timeout_seconds,
+                result=None,
+                exc=exc,
+                duration_ms=0.0,
+            )
 
-            if res.returncode == 0:
-                self._record_telemetry(
-                    prompt=content,
-                    output=raw,
-                    duration_ms=dur_ms,
-                    conversation_id=recipient_id,
-                    success=True,
-                )
-                return SendMessageResponse(
-                    success=True,
-                    recipient_id=recipient_id,
-                    output=raw,
-                )
-            self._record_telemetry(
-                prompt=content,
-                output=raw,
-                duration_ms=dur_ms,
-                conversation_id=recipient_id,
-                success=False,
-                error=err or raw,
-            )
+        result, exc, dur_ms = self._execute_sync(invocation)
+        return self._finalize_send_message_response(
+            recipient_id=recipient_id,
+            content=content,
+            timeout_seconds=timeout_seconds,
+            result=result,
+            exc=exc,
+            duration_ms=dur_ms,
+        )
+
+    async def send_message_async(
+        self,
+        recipient_id: str,
+        content: str,
+        title: Optional[str] = None,
+        timeout_seconds: int = 120,
+        cwd: Optional[str] = None,
+        env: Optional[Dict[str, str]] = None,
+        as_user: bool = False,
+    ) -> SendMessageResponse:
+        """Sends a message to an ongoing conversation asynchronously."""
+        if self._is_disabled():
             return SendMessageResponse(
                 success=False,
                 recipient_id=recipient_id,
-                error=err or raw or f"Process exited with code {res.returncode}",
+                error="AgentAPI execution disabled to prevent credit consumption",
             )
-        except subprocess.TimeoutExpired:
-            dur_ms = (time.time() - t0) * 1000
-            self._record_telemetry(
-                prompt=content,
-                output="",
-                duration_ms=dur_ms,
-                conversation_id=recipient_id,
-                success=False,
-                error=f"agentapi send-message timed out after {timeout_seconds}s",
+
+        try:
+            cmd = self._build_send_message_cmd(
+                recipient_id, content, title=title, as_user=as_user
             )
-            return SendMessageResponse(
-                success=False,
+            invocation = self._prepare_invocation(
+                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
+            )
+        except Exception as exc:
+            return self._finalize_send_message_response(
                 recipient_id=recipient_id,
-                error=f"agentapi send-message timed out after {timeout_seconds}s",
+                content=content,
+                timeout_seconds=timeout_seconds,
+                result=None,
+                exc=exc,
+                duration_ms=0.0,
             )
-        except Exception as e:
-            dur_ms = (time.time() - t0) * 1000
-            self._record_telemetry(
-                prompt=content,
-                output="",
-                duration_ms=dur_ms,
-                conversation_id=recipient_id,
-                success=False,
-                error=str(e),
-            )
-            return SendMessageResponse(
-                success=False,
-                recipient_id=recipient_id,
-                error=str(e),
-            )
+
+        result, exc, dur_ms = await self._execute_async(invocation)
+        return self._finalize_send_message_response(
+            recipient_id=recipient_id,
+            content=content,
+            timeout_seconds=timeout_seconds,
+            result=result,
+            exc=exc,
+            duration_ms=dur_ms,
+        )
 
     def get_metadata(
         self,
@@ -577,19 +695,15 @@ class AgentAPIClient:
         env: Optional[Dict[str, str]] = None,
     ) -> Optional[ConversationMetadata]:
         """Fetches and parses metadata for a conversation synchronously."""
-        if self._is_subprocess_blocked_in_tests(is_async=False):
+        if self._is_disabled():
             return None
         try:
             cmd = [self.binary_path, "get-conversation-metadata", conversation_id]
-            proc_env = env if env is not None else resolve_live_antigravity_env()
-            res = subprocess.run(
-                cmd,
-                env=proc_env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
+            invocation = self._prepare_invocation(
+                cmd, cwd=None, env=env, timeout_seconds=timeout_seconds
             )
-            if res.returncode != 0 or not (res.stdout or "").strip():
+            res = self._runner.run(invocation)
+            if res.timed_out or res.returncode != 0 or not res.stdout.strip():
                 return None
 
             data = json.loads(res.stdout.strip())

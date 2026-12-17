@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Tests for AgentAPIClient binary discovery and AgentAPI commands."""
+"""Tests for AgentAPIClient binary discovery, ProcessRunner seam, and AgentAPI commands."""
 
+import asyncio
 import json
 import os
 import socket
-import subprocess
 from pathlib import Path
-from unittest.mock import patch
 
 from gravitron_sdk.client import AgentAPIClient, resolve_live_antigravity_env
 from gravitron_sdk.models import ModelTier
+from gravitron_sdk.process_runner import FakeProcessRunner, ProcessInvocation, ProcessResult
 from gravitron_sdk.telemetry.quota import fetch_agy_usage
 
 
@@ -64,48 +64,130 @@ def test_resolve_live_antigravity_env_refreshes_stale_port(tmp_path: Path):
 
 
 def test_agentapi_client_new_conversation_send_and_metadata():
-    recorded = []
     cid = "11111111-2222-3333-4444-555555555555"
-
-    def fake_run(cmd, **kwargs):
-        recorded.append((list(cmd), kwargs.get("cwd")))
-        if cmd[1] == "new-conversation":
-            return subprocess.CompletedProcess(cmd, 0, stdout=f"Started {cid}\n", stderr="")
-        if cmd[1] == "get-conversation-metadata":
-            payload = {
-                "response": {
-                    "conversationMetadata": {
-                        "metadata": {
-                            "title": "Codebase Architect",
-                            "workspaces": [{"workspaceFolderAbsoluteUri": "file:///tmp/repo"}],
-                        }
-                    }
+    meta_payload = {
+        "response": {
+            "conversationMetadata": {
+                "metadata": {
+                    "title": "Codebase Architect",
+                    "workspaces": [{"workspaceFolderAbsoluteUri": "file:///tmp/repo"}],
                 }
             }
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+        }
+    }
 
-    with patch("gravitron_sdk.client.subprocess.run", side_effect=fake_run):
-        client = AgentAPIClient(binary_path="/mock/agentapi")
-        res = client.new_conversation("Hello", model=ModelTier.PRO, title="T", cwd="/tmp/repo", timeout_seconds=30)
-        assert res.success is True
-        assert res.conversation_id == cid
-        assert recorded[0] == (
-            ["/mock/agentapi", "new-conversation", "--model=pro", "--title=T", "Hello"],
-            "/tmp/repo",
-        )
+    def handler(inv: ProcessInvocation) -> ProcessResult:
+        if inv.cmd[1] == "new-conversation":
+            return ProcessResult(returncode=0, stdout=f"Started {cid}\n")
+        if inv.cmd[1] == "get-conversation-metadata":
+            return ProcessResult(returncode=0, stdout=json.dumps(meta_payload))
+        return ProcessResult(returncode=0, stdout="ok")
 
-        msg = client.send_message(cid, "Next", title="Step", as_user=True, cwd="/tmp/repo")
-        assert msg.success is True
-        assert recorded[1] == (
-            ["/mock/agentapi", "send-message", "--as-user", "--title=Step", cid, "Next"],
-            "/tmp/repo",
-        )
+    runner = FakeProcessRunner(handler=handler)
+    client = AgentAPIClient(
+        binary_path="/mock/agentapi",
+        runner=runner,
+        env_resolver=lambda: {"ANTIGRAVITY_LS_ADDRESS": "localhost:9999"},
+    )
 
-        meta = client.get_metadata(cid)
-        assert meta is not None
-        assert meta.title == "Codebase Architect"
-        assert meta.workspaces[0].workspaceFolderAbsoluteUri == "file:///tmp/repo"
+    res = client.new_conversation("Hello", model=ModelTier.PRO, title="T", profile="arch", cwd="/tmp/repo", timeout_seconds=30)
+    assert res.success is True
+    assert res.conversation_id == cid
+    assert res.returncode == 0
+    assert runner.invocations[0].cmd == [
+        "/mock/agentapi",
+        "new-conversation",
+        "--model=pro",
+        "--title=T",
+        "--profile=arch",
+        "Hello",
+    ]
+    assert runner.invocations[0].cwd == "/tmp/repo"
+    assert runner.invocations[0].env == {"ANTIGRAVITY_LS_ADDRESS": "localhost:9999"}
+
+    msg = client.send_message(cid, "Next", title="Step", as_user=True, cwd="/tmp/repo")
+    assert msg.success is True
+    assert msg.returncode == 0
+    assert runner.invocations[1].cmd == [
+        "/mock/agentapi",
+        "send-message",
+        "--as-user",
+        "--title=Step",
+        cid,
+        "Next",
+    ]
+    assert runner.invocations[1].cwd == "/tmp/repo"
+
+    meta = client.get_metadata(cid)
+    assert meta is not None
+    assert meta.title == "Codebase Architect"
+    assert meta.workspaces[0].workspaceFolderAbsoluteUri == "file:///tmp/repo"
+
+
+def test_agentapi_client_async_methods():
+    cid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    runner = FakeProcessRunner(
+        responses=[
+            ProcessResult(returncode=0, stdout=f"Session: {cid}\n"),
+            ProcessResult(returncode=0, stdout="ack"),
+        ]
+    )
+    client = AgentAPIClient(
+        binary_path="/mock/agentapi",
+        runner=runner,
+        env_resolver=lambda: {"ANTIGRAVITY_LS_ADDRESS": "localhost:4242"},
+    )
+
+    async def _run():
+        conv = await client.new_conversation_async("Start async", model=ModelTier.FLASH, title="Async")
+        msg = await client.send_message_async(cid, "Follow up", as_user=True)
+        return conv, msg
+
+    conv, msg = asyncio.run(_run())
+    assert conv.success is True
+    assert conv.conversation_id == cid
+    assert msg.success is True
+    assert msg.output == "ack"
+    assert runner.invocations[0].cmd == ["/mock/agentapi", "new-conversation", "--model=flash", "--title=Async", "Start async"]
+    assert runner.invocations[1].cmd == ["/mock/agentapi", "send-message", "--as-user", cid, "Follow up"]
+
+
+def test_agentapi_client_timeouts_and_nonzero_exit():
+    runner = FakeProcessRunner(
+        responses=[
+            ProcessResult(returncode=124, timed_out=True),
+            ProcessResult(returncode=2, stdout="", stderr="boom"),
+            ProcessResult(returncode=124, timed_out=True),
+            ProcessResult(returncode=3, stdout="bad", stderr=""),
+        ]
+    )
+    client = AgentAPIClient(binary_path="/mock/agentapi", runner=runner, env_resolver=dict)
+
+    sync_timeout = client.new_conversation("Hi", timeout_seconds=15)
+    assert sync_timeout.success is False
+    assert sync_timeout.timed_out is True
+    assert sync_timeout.returncode == 124
+    assert "timed out after 15s" in (sync_timeout.error or "")
+
+    sync_err = client.send_message("cid-1", "Hi")
+    assert sync_err.success is False
+    assert sync_err.timed_out is False
+    assert sync_err.returncode == 2
+    assert sync_err.error == "boom"
+
+    async def _run():
+        t_res = await client.send_message_async("cid-1", "Hi", timeout_seconds=20)
+        e_res = await client.new_conversation_async("Hi")
+        return t_res, e_res
+
+    async_timeout, async_err = asyncio.run(_run())
+    assert async_timeout.success is False
+    assert async_timeout.timed_out is True
+    assert "timed out after 20s" in (async_timeout.error or "")
+
+    assert async_err.success is False
+    assert async_err.returncode == 3
+    assert async_err.error == "bad"
 
 
 def test_fetch_agy_usage_utility():
@@ -113,10 +195,25 @@ def test_fetch_agy_usage_utility():
         "status": "SUCCESS",
         "command": {"data": {"groups": [{"name": "Gemini", "windows": []}]}},
     }
-    with patch(
-        "gravitron_sdk.telemetry.quota.subprocess.run",
-        return_value=subprocess.CompletedProcess(["/mock/agy", "usage", "--json"], 0, stdout=json.dumps(payload), stderr=""),
-    ):
-        usage = fetch_agy_usage(binary_path="/mock/agy")
-        assert usage.success is True
-        assert len(usage.groups) == 1
+    runner = FakeProcessRunner(
+        responses=[
+            ProcessResult(returncode=0, stdout=json.dumps(payload)),
+            ProcessResult(returncode=124, timed_out=True),
+            ProcessResult(returncode=1, stderr="auth error"),
+        ]
+    )
+
+    usage = fetch_agy_usage(binary_path="/mock/agy", runner=runner)
+    assert usage.success is True
+    assert len(usage.groups) == 1
+    assert runner.invocations[0].cmd == ["/mock/agy", "usage", "--json"]
+
+    timed_out = fetch_agy_usage(binary_path="/mock/agy", timeout_seconds=5, runner=runner)
+    assert timed_out.success is False
+    assert timed_out.returncode == 124
+    assert "timed out after 5s" in (timed_out.error or "")
+
+    failed = fetch_agy_usage(binary_path="/mock/agy", runner=runner)
+    assert failed.success is False
+    assert failed.returncode == 1
+    assert failed.error == "auth error"

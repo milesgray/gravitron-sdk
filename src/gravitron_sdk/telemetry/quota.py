@@ -9,11 +9,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 from typing import Dict, Optional
 
+from gravitron_sdk.process_runner import ProcessInvocation, ProcessRunner, SubprocessRunner
 from gravitron_sdk.telemetry.models import AgyUsageResponse
 
 
@@ -43,19 +42,15 @@ def fetch_agy_usage(
     timeout_seconds: int = 10,
     binary_path: Optional[str] = None,
     env: Optional[Dict[str, str]] = None,
+    runner: Optional[ProcessRunner] = None,
 ) -> AgyUsageResponse:
     """Queries `agy usage --json` and returns a strongly typed AgyUsageResponse."""
-    if os.environ.get("DISABLE_AGY") == "1" or (
-        ("pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST"))
-    ):
-        from unittest.mock import Mock
-
-        if not isinstance(subprocess.run, Mock):
-            return AgyUsageResponse(
-                success=False,
-                returncode=1,
-                error="agy usage --json skipped in test environment",
-            )
+    if runner is None and os.environ.get("DISABLE_AGY") == "1":
+        return AgyUsageResponse(
+            success=False,
+            returncode=1,
+            error="agy usage --json skipped via DISABLE_AGY=1",
+        )
 
     exe = binary_path or _resolve_agy_binary()
     if not exe:
@@ -69,15 +64,16 @@ def fetch_agy_usage(
     proc_env.setdefault("NO_COLOR", "1")
     proc_env.setdefault("TERM", "dumb")
 
+    active_runner = runner if runner is not None else SubprocessRunner()
     try:
-        proc = subprocess.run(
-            [exe, "usage", "--json"],
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            env=proc_env,
+        proc = active_runner.run(
+            ProcessInvocation(
+                cmd=[exe, "usage", "--json"],
+                env=proc_env,
+                timeout_seconds=timeout_seconds,
+            )
         )
-    except subprocess.TimeoutExpired:
+    except TimeoutError:
         return AgyUsageResponse(
             success=False,
             returncode=124,
@@ -88,6 +84,13 @@ def fetch_agy_usage(
             success=False,
             returncode=1,
             error=str(exc),
+        )
+
+    if proc.timed_out:
+        return AgyUsageResponse(
+            success=False,
+            returncode=124,
+            error=f"agy usage --json timed out after {timeout_seconds}s",
         )
 
     if proc.returncode != 0 or not (proc.stdout or "").strip():
