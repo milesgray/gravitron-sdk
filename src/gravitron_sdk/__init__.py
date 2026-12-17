@@ -15,7 +15,7 @@ from google.antigravity.conversation.conversation import Conversation
 from google.antigravity.hooks import policy
 
 from gravitron_sdk.agent import Agent, GravitronAgent
-from gravitron_sdk.client import AgentAPIClient
+from gravitron_sdk.client import AgentAPIClient, resolve_live_antigravity_env
 from gravitron_sdk.connections.agentapi_config import (
     AgentAPIAgentConfig,
     GravitronAgentConfig,
@@ -27,7 +27,7 @@ from gravitron_sdk.connections.agentapi_connection import (
 )
 from gravitron_sdk.connections.transcript_streamer import TranscriptStreamer
 from gravitron_sdk.context7 import Context7Client
-from gravitron_sdk.models import ModelTier
+from gravitron_sdk.models import AgyExecutionResponse, AgyUsageResponse, ModelTier
 from gravitron_sdk.triggers import (
     TriggerContext,
     every,
@@ -50,7 +50,10 @@ _GRAVITRON_EXPORTS = [
     "AgentAPIConnectionStrategy",
     "AgentAPIConnection",
     "AgentAPIClient",
+    "AgyExecutionResponse",
+    "AgyUsageResponse",
     "ModelTier",
+    "resolve_live_antigravity_env",
     "TranscriptStreamer",
     "Context7Client",
     "Conversation",
