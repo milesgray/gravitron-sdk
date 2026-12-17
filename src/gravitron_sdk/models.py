@@ -68,6 +68,8 @@ class ConversationResponse(BaseModel):
     output: str = Field(default="", description="Cleaned stdout text returned by the agent")
     error: Optional[str] = Field(default=None, description="Error message or stderr text if execution failed")
     raw_output: str = Field(default="", description="Unmodified stdout from the agentapi process")
+    timed_out: bool = Field(default=False, description="True if the agentapi process exceeded its timeout")
+    returncode: Optional[int] = Field(default=None, description="Exit code returned by the agentapi process")
 
 
 class SendMessageRequest(BaseModel):
@@ -88,6 +90,8 @@ class SendMessageResponse(BaseModel):
     recipient_id: str = Field(..., description="Target conversation identifier")
     output: str = Field(default="", description="Agent reply text")
     error: Optional[str] = Field(default=None, description="Error message if delivery failed")
+    timed_out: bool = Field(default=False, description="True if the agentapi process exceeded its timeout")
+    returncode: Optional[int] = Field(default=None, description="Exit code returned by the agentapi process")
 
 
 class WorkspaceMetadata(BaseModel):

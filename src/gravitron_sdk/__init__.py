@@ -28,6 +28,13 @@ from gravitron_sdk.connections.agentapi_connection import (
 from gravitron_sdk.connections.transcript_streamer import TranscriptStreamer
 from gravitron_sdk.context7 import Context7Client
 from gravitron_sdk.models import ModelTier
+from gravitron_sdk.process_runner import (
+    FakeProcessRunner,
+    ProcessInvocation,
+    ProcessResult,
+    ProcessRunner,
+    SubprocessRunner,
+)
 from gravitron_sdk.triggers import (
     TriggerContext,
     every,
@@ -51,6 +58,11 @@ _GRAVITRON_EXPORTS = [
     "AgentAPIConnection",
     "AgentAPIClient",
     "ModelTier",
+    "FakeProcessRunner",
+    "ProcessInvocation",
+    "ProcessResult",
+    "ProcessRunner",
+    "SubprocessRunner",
     "resolve_live_antigravity_env",
     "TranscriptStreamer",
     "Context7Client",
