@@ -9,7 +9,7 @@ from typing import Any, Optional
 from google.antigravity import Agent as UpstreamAgent
 from google.antigravity.connections import connection
 
-from gravitron_sdk.connections.agentapi_config import (
+from gravitron.connections.agentapi_config import (
     AgentAPIAgentConfig,
     GravitronAgentConfig,
 )

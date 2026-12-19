@@ -11,12 +11,12 @@ import math
 import time
 from typing import Any, Optional, Sequence
 
-from gravitron_sdk.telemetry.models import (
+from gravitron.telemetry.models import (
     TelemetryEvent,
     TelemetryEventStatus,
     TokenUsageEstimate,
 )
-from gravitron_sdk.telemetry.storage import TelemetryStorage
+from gravitron.telemetry.storage import TelemetryStorage
 
 logger = logging.getLogger("Gravitron.Telemetry")
 

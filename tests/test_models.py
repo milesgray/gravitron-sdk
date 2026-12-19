@@ -1,8 +1,8 @@
 from google.antigravity import types
 
-from gravitron_sdk.models import ModelTier
-from gravitron_sdk.telemetry.storage import resolve_gravitron_data_dir, TelemetryStorage
-from gravitron_sdk.history.manager import AgentHistoryManager
+from gravitron.models import ModelTier
+from gravitron.telemetry.storage import resolve_gravitron_data_dir, TelemetryStorage
+from gravitron.history.manager import AgentHistoryManager
 
 
 def _text_target(name):

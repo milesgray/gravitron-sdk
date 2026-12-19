@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import AsyncIterator, List, Optional, Dict, Any
 
 from google.antigravity import types
-from gravitron_sdk.models import TranscriptStepRecord
+from gravitron.models import TranscriptStepRecord
 
 logger = logging.getLogger("Gravitron.TranscriptStreamer")
 

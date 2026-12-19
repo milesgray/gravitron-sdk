@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from google.antigravity import types
-from gravitron_sdk import (
+from gravitron import (
     Agent,
     AgentAPIAgentConfig,
     AgentAPIClient,
@@ -21,7 +21,7 @@ from gravitron_sdk import (
     ProcessResult,
     TranscriptStreamer,
 )
-from gravitron_sdk.models import ModelTier, TranscriptStepRecord
+from gravitron.models import ModelTier, TranscriptStepRecord
 
 
 class TestAgentAPIAgentConfig(unittest.TestCase):

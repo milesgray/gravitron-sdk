@@ -2,16 +2,16 @@
 AgentAPI connection strategy package for the Google Antigravity SDK.
 """
 
-from gravitron_sdk.connections.agentapi_config import (
+from gravitron.connections.agentapi_config import (
     AgentAPIAgentConfig,
     GravitronAgentConfig,
     LocalAgentConfig,
 )
-from gravitron_sdk.connections.agentapi_connection import (
+from gravitron.connections.agentapi_connection import (
     AgentAPIConnectionStrategy,
     AgentAPIConnection,
 )
-from gravitron_sdk.connections.transcript_streamer import TranscriptStreamer
+from gravitron.connections.transcript_streamer import TranscriptStreamer
 
 __all__ = [
     "AgentAPIAgentConfig",

@@ -19,7 +19,7 @@ from google.antigravity.hooks import hooks as hooks_mod
 from google.antigravity.hooks import policy
 from google.antigravity.triggers import triggers as triggers_mod
 
-from gravitron_sdk.models import ModelTier
+from gravitron.models import ModelTier
 
 DEFAULT_APP_DATA_DIR = Path.home() / ".gemini" / "antigravity-ide"
 APP_DATA_DIR_CANDIDATES = (
@@ -158,7 +158,7 @@ class AgentAPIAgentConfig(connection.AgentConfig):
         hook_runner: Any,
     ) -> connection.ConnectionStrategy:
         """Instantiates the AgentAPIConnectionStrategy for this configuration."""
-        from gravitron_sdk.connections.agentapi_connection import AgentAPIConnectionStrategy
+        from gravitron.connections.agentapi_connection import AgentAPIConnectionStrategy
 
         return AgentAPIConnectionStrategy(
             config=self,
@@ -197,7 +197,7 @@ class GravitronAgentConfig(AgentAPIAgentConfig):
         )
 
 
-# Drop-in alias: ``from gravitron_sdk import LocalAgentConfig``.
+# Drop-in alias: ``from gravitron import LocalAgentConfig``.
 LocalAgentConfig = GravitronAgentConfig
 
 AgentAPIAgentConfig.model_rebuild()

@@ -5,7 +5,7 @@
 The official `google-antigravity` SDK only talks to the Gemini API (`GEMINI_API_KEY`) or Vertex AI. If you already use the Antigravity IDE or CLI, you have model quota sitting on your machine that the SDK can't reach. Gravitron SDK adds a connection strategy that routes your agent through the local `agentapi` binary that ships with Antigravity, so the same agent code runs on that quota. You don't need an API key or a GCP project.
 
 ```bash
-pip install gravitron-sdk
+pip install gravitron
 ```
 
 ## Migrating: change one import
@@ -15,7 +15,7 @@ pip install gravitron-sdk
 # from google.antigravity import Agent, LocalAgentConfig
 
 # After: runs on your Antigravity IDE quota
-from gravitron_sdk import Agent, LocalAgentConfig, policy
+from gravitron import Agent, LocalAgentConfig, policy
 
 config = LocalAgentConfig(
     model="gemini-2.5-pro",          # mapped to the agentapi "pro" tier
@@ -29,19 +29,19 @@ async with Agent(config) as agent:
     print(await response.text())
 ```
 
-Everything else stays the same: tools, hooks, policies, triggers and `Conversation`. `gravitron_sdk` re-exports the full `google.antigravity` public API, so `import gravitron_sdk as antigravity` also works.
+Everything else stays the same: tools, hooks, policies, triggers and `Conversation`. `gravitron` re-exports the full `google.antigravity` public API, so `import gravitron as antigravity` also works.
 
 ### Other ways to switch
 
 ```python
 # Keep your existing upstream config and swap only Agent:
 import google.antigravity as upstream
-from gravitron_sdk import Agent
+from gravitron import Agent
 
 agent = Agent(upstream.LocalAgentConfig(model="gemini-2.5-flash", workspaces=["."]))
 
 # Explicit names:
-from gravitron_sdk import GravitronAgent, GravitronAgentConfig
+from gravitron import GravitronAgent, GravitronAgentConfig
 agent = GravitronAgent(GravitronAgentConfig(model="pro", title="Nightly audit"))
 
 # Keyword shorthand:
@@ -66,7 +66,7 @@ Cloud-only `LocalAgentConfig` arguments (`api_key`, `vertex`, `project`, `locati
 
 ```python
 import asyncio
-from gravitron_sdk import Agent, LocalAgentConfig, every, on_file_change, on_ipc_message
+from gravitron import Agent, LocalAgentConfig, every, on_file_change, on_ipc_message
 
 async def nightly(ctx):
     await ctx.send("Scan the workspace for circular imports and report findings.")

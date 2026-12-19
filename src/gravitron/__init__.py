@@ -1,7 +1,7 @@
 """
 Gravitron SDK: run Google Antigravity SDK agents on your personal Antigravity quota.
 
-Swap ``from google.antigravity import ...`` for ``from gravitron_sdk import ...``
+Swap ``from google.antigravity import ...`` for ``from gravitron import ...``
 and your ``Agent`` runs through the local ``agentapi`` CLI instead of the
 Gemini API or Vertex AI.
 """
@@ -14,28 +14,28 @@ from google.antigravity import hooks, tools, triggers, types
 from google.antigravity.conversation.conversation import Conversation
 from google.antigravity.hooks import policy
 
-from gravitron_sdk.agent import Agent, GravitronAgent
-from gravitron_sdk.client import AgentAPIClient, resolve_live_antigravity_env
-from gravitron_sdk.connections.agentapi_config import (
+from gravitron.agent import Agent, GravitronAgent
+from gravitron.client import AgentAPIClient, resolve_live_antigravity_env
+from gravitron.connections.agentapi_config import (
     AgentAPIAgentConfig,
     GravitronAgentConfig,
     LocalAgentConfig,
 )
-from gravitron_sdk.connections.agentapi_connection import (
+from gravitron.connections.agentapi_connection import (
     AgentAPIConnection,
     AgentAPIConnectionStrategy,
 )
-from gravitron_sdk.connections.transcript_streamer import TranscriptStreamer
-from gravitron_sdk.context7 import Context7Client
-from gravitron_sdk.models import ModelTier
-from gravitron_sdk.process_runner import (
+from gravitron.connections.transcript_streamer import TranscriptStreamer
+from gravitron.context7 import Context7Client
+from gravitron.models import ModelTier
+from gravitron.process_runner import (
     FakeProcessRunner,
     ProcessInvocation,
     ProcessResult,
     ProcessRunner,
     SubprocessRunner,
 )
-from gravitron_sdk.triggers import (
+from gravitron.triggers import (
     TriggerContext,
     every,
     on_file_change,
@@ -44,7 +44,7 @@ from gravitron_sdk.triggers import (
 )
 
 try:
-    __version__ = _version("gravitron-sdk")
+    __version__ = _version("gravitron")
 except PackageNotFoundError:  # running from a source checkout
     __version__ = "0.0.0"
 

@@ -10,16 +10,16 @@ from pathlib import Path
 
 import pytest
 
-from gravitron_sdk.telemetry.models import (
+from gravitron.telemetry.models import (
     TelemetryEvent,
     TelemetryEventStatus,
     TokenUsageEstimate,
     UsageQueryFilter,
 )
-from gravitron_sdk.telemetry.collector import estimate_tokens
-from gravitron_sdk.telemetry.storage import TelemetryStorage
-from gravitron_sdk.history.models import ToolCallRecord
-from gravitron_sdk.history.manager import AgentHistoryManager
+from gravitron.telemetry.collector import estimate_tokens
+from gravitron.telemetry.storage import TelemetryStorage
+from gravitron.history.models import ToolCallRecord
+from gravitron.history.manager import AgentHistoryManager
 
 
 def test_estimate_tokens():

@@ -12,8 +12,8 @@ import shutil
 from pathlib import Path
 from typing import Dict, Optional
 
-from gravitron_sdk.process_runner import ProcessInvocation, ProcessRunner, SubprocessRunner
-from gravitron_sdk.telemetry.models import AgyUsageResponse
+from gravitron.process_runner import ProcessInvocation, ProcessRunner, SubprocessRunner
+from gravitron.telemetry.models import AgyUsageResponse
 
 
 def _resolve_agy_binary() -> Optional[str]:

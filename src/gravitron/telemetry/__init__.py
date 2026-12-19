@@ -2,7 +2,7 @@
 Gravitron SDK Telemetry & Quota Tracking Subsystem.
 """
 
-from gravitron_sdk.telemetry.models import (
+from gravitron.telemetry.models import (
     TelemetryEvent,
     TelemetryEventStatus,
     TokenUsageEstimate,
@@ -13,9 +13,9 @@ from gravitron_sdk.telemetry.models import (
     GlobalTelemetrySummary,
     AgyUsageResponse,
 )
-from gravitron_sdk.telemetry.storage import TelemetryStorage
-from gravitron_sdk.telemetry.collector import TelemetryCollector, estimate_tokens
-from gravitron_sdk.telemetry.quota import fetch_agy_usage
+from gravitron.telemetry.storage import TelemetryStorage
+from gravitron.telemetry.collector import TelemetryCollector, estimate_tokens
+from gravitron.telemetry.quota import fetch_agy_usage
 
 __all__ = [
     "TelemetryEvent",

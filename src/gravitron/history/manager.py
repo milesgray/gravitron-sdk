@@ -13,12 +13,12 @@ from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
 
-from gravitron_sdk.history.models import (
+from gravitron.history.models import (
     AgentHistorySession,
     AgentTurnRecord,
     ToolCallRecord,
 )
-from gravitron_sdk.telemetry.storage import resolve_gravitron_data_dir
+from gravitron.telemetry.storage import resolve_gravitron_data_dir
 
 logger = logging.getLogger("Gravitron.History")
 
