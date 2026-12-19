@@ -132,6 +132,15 @@ class TranscriptStreamer:
                     )
                 )
 
+        # Upstream's Conversation only surfaces model text addressed to the user,
+        # so final model text responses must carry target=USER.
+        is_user_facing = (
+            source == types.StepSource.MODEL
+            and step_type == types.StepType.TEXT_RESPONSE
+            and not converted_tool_calls
+            and status != types.StepStatus.ERROR
+        )
+
         return types.Step(
             id=_connection.make_step_id(self.conversation_id, record.step_index),
             trajectory_id=self.conversation_id,
@@ -141,6 +150,8 @@ class TranscriptStreamer:
             status=status,
             content_delta=record.content,
             tool_calls=converted_tool_calls,
+            target=types.StepTarget.USER if is_user_facing else types.StepTarget.UNKNOWN,
+            is_complete_response=is_user_facing and status == types.StepStatus.DONE,
         )
 
     async def stream_steps(

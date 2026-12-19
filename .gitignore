@@ -9,3 +9,7 @@ build/
 .ruff_cache/
 .agents
 concept.db
+*.lock
+.env
+*.db
+!uv.lock

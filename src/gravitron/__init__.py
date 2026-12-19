@@ -16,16 +16,16 @@ from google.antigravity.hooks import policy
 
 from gravitron.agent import Agent, GravitronAgent
 from gravitron.client import AgentAPIClient, resolve_live_antigravity_env
-from gravitron.connections.agentapi_config import (
+from gravitron.connections.agentapi.agentapi_config import (
     AgentAPIAgentConfig,
     GravitronAgentConfig,
     LocalAgentConfig,
 )
-from gravitron.connections.agentapi_connection import (
+from gravitron.connections.agentapi.agentapi_connection import (
     AgentAPIConnection,
     AgentAPIConnectionStrategy,
 )
-from gravitron.connections.transcript_streamer import TranscriptStreamer
+from gravitron.connections.agentapi.transcript_streamer import TranscriptStreamer
 from gravitron.models import ModelTier
 from gravitron.process_runner import (
     FakeProcessRunner,

@@ -153,7 +153,7 @@ class GravitronAgentConfig(connection.AgentConfig):
         hook_runner: Any,
     ) -> connection.ConnectionStrategy:
         """Instantiates the AgentAPIConnectionStrategy for this configuration."""
-        from gravitron.connections.agentapi_connection import AgentAPIConnectionStrategy
+        from gravitron.connections.agentapi.agentapi_connection import AgentAPIConnectionStrategy
 
         return AgentAPIConnectionStrategy(
             config=self,
