@@ -13,12 +13,18 @@ import os
 import re
 import shutil
 import socket
-import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar, Union
 
 from pydantic import BaseModel
 
+from gravitron._command_lifecycle import (
+    CommandKind,
+    CommandLifecycle,
+    CommandSpec,
+    to_conversation_response,
+    to_send_message_response,
+)
 from gravitron.history import AgentHistoryManager
 from gravitron.models import (
     ConversationMetadata,
@@ -29,7 +35,6 @@ from gravitron.models import (
 )
 from gravitron.process_runner import (
     ProcessInvocation,
-    ProcessResult,
     ProcessRunner,
     SubprocessRunner,
 )
@@ -144,6 +149,11 @@ class AgentAPIClient:
         self._enable_telemetry = enable_telemetry
         self._plugin_slug = plugin_slug
         self._agent_id = agent_id
+        self._lifecycle = CommandLifecycle(
+            runner=self._runner,
+            record_telemetry=lambda **kw: self._record_telemetry(**kw),
+            extract_conversation_id=self._extract_conversation_id,
+        )
 
     def _record_telemetry(
         self,
@@ -320,195 +330,60 @@ class AgentAPIClient:
             timeout_seconds=timeout_seconds,
         )
 
-    def _execute_sync(
-        self,
-        invocation: ProcessInvocation,
-    ) -> Tuple[Optional[ProcessResult], Optional[Exception], float]:
-        t0 = time.time()
-        try:
-            result = self._runner.run(invocation)
-            return result, None, (time.time() - t0) * 1000
-        except TimeoutError:
-            return ProcessResult(returncode=124, timed_out=True), None, (time.time() - t0) * 1000
-        except Exception as exc:
-            return None, exc, (time.time() - t0) * 1000
+    _DISABLED_MSG = "AgentAPI execution disabled to prevent credit consumption"
 
-    async def _execute_async(
+    def _conversation_command(
         self,
-        invocation: ProcessInvocation,
-    ) -> Tuple[Optional[ProcessResult], Optional[Exception], float]:
-        t0 = time.time()
-        try:
-            result = await self._runner.run_async(invocation)
-            return result, None, (time.time() - t0) * 1000
-        except TimeoutError:
-            return ProcessResult(returncode=124, timed_out=True), None, (time.time() - t0) * 1000
-        except Exception as exc:
-            return None, exc, (time.time() - t0) * 1000
-
-    def _finalize_conversation_response(
-        self,
-        *,
         prompt: str,
         model: Union[ModelTier, str],
+        title: Optional[str],
         profile: Optional[str],
         timeout_seconds: int,
-        result: Optional[ProcessResult],
-        exc: Optional[Exception],
-        duration_ms: float,
-    ) -> ConversationResponse:
-        if exc is not None:
-            err_msg = str(exc)
-            self._record_telemetry(
-                prompt=prompt,
-                output="",
-                duration_ms=duration_ms,
-                model=model,
-                profile=profile,
-                success=False,
-                error=err_msg,
-            )
-            return ConversationResponse(success=False, error=err_msg)
-
-        assert result is not None
-        raw = result.stdout.strip()
-        err = result.stderr.strip()
-
-        if result.timed_out:
-            timeout_msg = f"agentapi new-conversation timed out after {timeout_seconds}s"
-            self._record_telemetry(
-                prompt=prompt,
-                output=raw,
-                duration_ms=duration_ms,
-                model=model,
-                profile=profile,
-                success=False,
-                timed_out=True,
-                error=timeout_msg,
-            )
-            return ConversationResponse(
-                success=False,
-                error=timeout_msg,
-                raw_output=raw,
-                timed_out=True,
-                returncode=result.returncode,
-            )
-
-        if result.returncode == 0:
-            cid = self._extract_conversation_id(raw)
-            self._record_telemetry(
-                prompt=prompt,
-                output=raw,
-                duration_ms=duration_ms,
-                model=model,
-                conversation_id=cid,
-                profile=profile,
-                success=True,
-            )
-            return ConversationResponse(
-                success=True,
-                conversation_id=cid,
-                output=raw,
-                raw_output=raw,
-                returncode=result.returncode,
-            )
-
-        err_msg = err or raw or f"Process exited with code {result.returncode}"
-        self._record_telemetry(
+        cwd: Optional[str],
+        env: Optional[Dict[str, str]],
+    ) -> Tuple[CommandSpec, Callable[[], ProcessInvocation]]:
+        spec = CommandSpec(
+            kind=CommandKind.NEW_CONVERSATION,
             prompt=prompt,
-            output=raw,
-            duration_ms=duration_ms,
             model=model,
             profile=profile,
-            success=False,
-            error=err_msg,
-        )
-        return ConversationResponse(
-            success=False,
-            error=err_msg,
-            raw_output=raw,
-            returncode=result.returncode,
+            timeout_seconds=timeout_seconds,
         )
 
-    def _finalize_send_message_response(
+        def build() -> ProcessInvocation:
+            cmd = self._build_new_conversation_cmd(prompt, model, title, profile)
+            return self._prepare_invocation(
+                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
+            )
+
+        return spec, build
+
+    def _message_command(
         self,
-        *,
         recipient_id: str,
         content: str,
+        title: Optional[str],
         timeout_seconds: int,
-        result: Optional[ProcessResult],
-        exc: Optional[Exception],
-        duration_ms: float,
-    ) -> SendMessageResponse:
-        if exc is not None:
-            err_msg = str(exc)
-            self._record_telemetry(
-                prompt=content,
-                output="",
-                duration_ms=duration_ms,
-                conversation_id=recipient_id,
-                success=False,
-                error=err_msg,
-            )
-            return SendMessageResponse(
-                success=False,
-                recipient_id=recipient_id,
-                error=err_msg,
-            )
-
-        assert result is not None
-        raw = result.stdout.strip()
-        err = result.stderr.strip()
-
-        if result.timed_out:
-            timeout_msg = f"agentapi send-message timed out after {timeout_seconds}s"
-            self._record_telemetry(
-                prompt=content,
-                output=raw,
-                duration_ms=duration_ms,
-                conversation_id=recipient_id,
-                success=False,
-                timed_out=True,
-                error=timeout_msg,
-            )
-            return SendMessageResponse(
-                success=False,
-                recipient_id=recipient_id,
-                error=timeout_msg,
-                timed_out=True,
-                returncode=result.returncode,
-            )
-
-        if result.returncode == 0:
-            self._record_telemetry(
-                prompt=content,
-                output=raw,
-                duration_ms=duration_ms,
-                conversation_id=recipient_id,
-                success=True,
-            )
-            return SendMessageResponse(
-                success=True,
-                recipient_id=recipient_id,
-                output=raw,
-                returncode=result.returncode,
-            )
-
-        err_msg = err or raw or f"Process exited with code {result.returncode}"
-        self._record_telemetry(
+        cwd: Optional[str],
+        env: Optional[Dict[str, str]],
+        as_user: bool,
+    ) -> Tuple[CommandSpec, Callable[[], ProcessInvocation]]:
+        spec = CommandSpec(
+            kind=CommandKind.SEND_MESSAGE,
             prompt=content,
-            output=raw,
-            duration_ms=duration_ms,
-            conversation_id=recipient_id,
-            success=False,
-            error=err_msg,
-        )
-        return SendMessageResponse(
-            success=False,
             recipient_id=recipient_id,
-            error=err_msg,
-            returncode=result.returncode,
+            timeout_seconds=timeout_seconds,
         )
+
+        def build() -> ProcessInvocation:
+            cmd = self._build_send_message_cmd(
+                recipient_id, content, title=title, as_user=as_user
+            )
+            return self._prepare_invocation(
+                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
+            )
+
+        return spec, build
 
     def new_conversation(
         self,
@@ -522,37 +397,11 @@ class AgentAPIClient:
     ) -> ConversationResponse:
         """Starts a new agent conversation synchronously."""
         if self._is_disabled():
-            return ConversationResponse(
-                success=False,
-                error="AgentAPI execution disabled to prevent credit consumption",
-            )
-
-        try:
-            cmd = self._build_new_conversation_cmd(prompt, model, title, profile)
-            invocation = self._prepare_invocation(
-                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
-            )
-        except Exception as exc:
-            return self._finalize_conversation_response(
-                prompt=prompt,
-                model=model,
-                profile=profile,
-                timeout_seconds=timeout_seconds,
-                result=None,
-                exc=exc,
-                duration_ms=0.0,
-            )
-
-        result, exc, dur_ms = self._execute_sync(invocation)
-        return self._finalize_conversation_response(
-            prompt=prompt,
-            model=model,
-            profile=profile,
-            timeout_seconds=timeout_seconds,
-            result=result,
-            exc=exc,
-            duration_ms=dur_ms,
+            return ConversationResponse(success=False, error=self._DISABLED_MSG)
+        spec, build = self._conversation_command(
+            prompt, model, title, profile, timeout_seconds, cwd, env
         )
+        return to_conversation_response(self._lifecycle.run(spec, build))
 
     async def new_conversation_async(
         self,
@@ -566,37 +415,11 @@ class AgentAPIClient:
     ) -> ConversationResponse:
         """Starts a new agent conversation asynchronously."""
         if self._is_disabled():
-            return ConversationResponse(
-                success=False,
-                error="AgentAPI execution disabled to prevent credit consumption",
-            )
-
-        try:
-            cmd = self._build_new_conversation_cmd(prompt, model, title, profile)
-            invocation = self._prepare_invocation(
-                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
-            )
-        except Exception as exc:
-            return self._finalize_conversation_response(
-                prompt=prompt,
-                model=model,
-                profile=profile,
-                timeout_seconds=timeout_seconds,
-                result=None,
-                exc=exc,
-                duration_ms=0.0,
-            )
-
-        result, exc, dur_ms = await self._execute_async(invocation)
-        return self._finalize_conversation_response(
-            prompt=prompt,
-            model=model,
-            profile=profile,
-            timeout_seconds=timeout_seconds,
-            result=result,
-            exc=exc,
-            duration_ms=dur_ms,
+            return ConversationResponse(success=False, error=self._DISABLED_MSG)
+        spec, build = self._conversation_command(
+            prompt, model, title, profile, timeout_seconds, cwd, env
         )
+        return to_conversation_response(await self._lifecycle.run_async(spec, build))
 
     def send_message(
         self,
@@ -611,37 +434,12 @@ class AgentAPIClient:
         """Sends a message to an ongoing conversation synchronously."""
         if self._is_disabled():
             return SendMessageResponse(
-                success=False,
-                recipient_id=recipient_id,
-                error="AgentAPI execution disabled to prevent credit consumption",
+                success=False, recipient_id=recipient_id, error=self._DISABLED_MSG
             )
-
-        try:
-            cmd = self._build_send_message_cmd(
-                recipient_id, content, title=title, as_user=as_user
-            )
-            invocation = self._prepare_invocation(
-                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
-            )
-        except Exception as exc:
-            return self._finalize_send_message_response(
-                recipient_id=recipient_id,
-                content=content,
-                timeout_seconds=timeout_seconds,
-                result=None,
-                exc=exc,
-                duration_ms=0.0,
-            )
-
-        result, exc, dur_ms = self._execute_sync(invocation)
-        return self._finalize_send_message_response(
-            recipient_id=recipient_id,
-            content=content,
-            timeout_seconds=timeout_seconds,
-            result=result,
-            exc=exc,
-            duration_ms=dur_ms,
+        spec, build = self._message_command(
+            recipient_id, content, title, timeout_seconds, cwd, env, as_user
         )
+        return to_send_message_response(spec, self._lifecycle.run(spec, build))
 
     async def send_message_async(
         self,
@@ -656,37 +454,12 @@ class AgentAPIClient:
         """Sends a message to an ongoing conversation asynchronously."""
         if self._is_disabled():
             return SendMessageResponse(
-                success=False,
-                recipient_id=recipient_id,
-                error="AgentAPI execution disabled to prevent credit consumption",
+                success=False, recipient_id=recipient_id, error=self._DISABLED_MSG
             )
-
-        try:
-            cmd = self._build_send_message_cmd(
-                recipient_id, content, title=title, as_user=as_user
-            )
-            invocation = self._prepare_invocation(
-                cmd, cwd=cwd, env=env, timeout_seconds=timeout_seconds
-            )
-        except Exception as exc:
-            return self._finalize_send_message_response(
-                recipient_id=recipient_id,
-                content=content,
-                timeout_seconds=timeout_seconds,
-                result=None,
-                exc=exc,
-                duration_ms=0.0,
-            )
-
-        result, exc, dur_ms = await self._execute_async(invocation)
-        return self._finalize_send_message_response(
-            recipient_id=recipient_id,
-            content=content,
-            timeout_seconds=timeout_seconds,
-            result=result,
-            exc=exc,
-            duration_ms=dur_ms,
+        spec, build = self._message_command(
+            recipient_id, content, title, timeout_seconds, cwd, env, as_user
         )
+        return to_send_message_response(spec, await self._lifecycle.run_async(spec, build))
 
     def get_metadata(
         self,
