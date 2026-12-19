@@ -9,15 +9,12 @@ quota) instead of the Gemini API / Vertex AI.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Sequence, Union
+from typing import Any, List, Optional
 
 import pydantic
 
 from google.antigravity import types
 from google.antigravity.connections import connection
-from google.antigravity.hooks import hooks as hooks_mod
-from google.antigravity.hooks import policy
-from google.antigravity.triggers import triggers as triggers_mod
 
 from gravitron.models import ModelTier
 
@@ -52,6 +49,11 @@ _PASSTHROUGH_FIELDS = (
 )
 
 
+_LIST_FIELDS = (
+    "tools", "policies", "hooks", "triggers", "mcp_servers", "workspaces", "skills_paths",
+)
+
+
 def resolve_app_data_dir(explicit: Optional[str] = None) -> str:
     """Resolve the Antigravity app data dir that holds ``brain/`` transcripts."""
     import os
@@ -67,8 +69,11 @@ def resolve_app_data_dir(explicit: Optional[str] = None) -> str:
     return str(DEFAULT_APP_DATA_DIR)
 
 
-class AgentAPIAgentConfig(connection.AgentConfig):
-    """Configuration for an Agent utilizing local Antigravity AgentAPI transport.
+class GravitronAgentConfig(connection.AgentConfig):
+    """Canonical config for an Agent on the local Antigravity AgentAPI transport.
+
+    Drop-in replacement for ``LocalAgentConfig`` (also exported as
+    ``AgentAPIAgentConfig``).
 
     Accepts the full ``google.antigravity.LocalAgentConfig`` signature; cloud-only
     fields (``api_key``, ``vertex``, ``project``, ``location``, ``env``) are kept
@@ -92,83 +97,24 @@ class AgentAPIAgentConfig(connection.AgentConfig):
     location: Optional[str] = None
     env: Optional[dict[str, str]] = None
 
-    def __init__(
-        self,
-        *,
-        model: Union[str, ModelTier, types.ModelTarget, None] = None,
-        models: Optional[List[types.ModelTarget]] = None,
-        title: Optional[str] = None,
-        profile: Optional[str] = None,
-        binary_path: Optional[str] = None,
-        timeout_seconds: int = 120,
-        app_data_dir: Optional[str] = None,
-        active_project: Optional[str] = None,
-        system_instructions: Optional[Union[str, types.SystemInstructions]] = None,
-        capabilities: Optional[types.CapabilitiesConfig] = None,
-        tools: Optional[List[Union[Callable[..., Any], str]]] = None,
-        policies: Optional[Sequence[Any]] = None,
-        hooks: Optional[List[hooks_mod.Hook]] = None,
-        triggers: Optional[List[triggers_mod.Trigger]] = None,
-        mcp_servers: Optional[List[types.McpServerConfig]] = None,
-        workspaces: Optional[List[str]] = None,
-        conversation_id: Optional[str] = None,
-        session_continuation_mode: Optional[types.SessionContinuationMode] = None,
-        response_schema: Optional[Union[dict, type, str]] = None,
-        skills_paths: Optional[List[str]] = None,
-        **kwargs: Any,
-    ):
-        ws_list = list(workspaces or [])
-        if not ws_list and active_project:
-            ws_list = [active_project]
-
-        init_data: dict[str, Any] = {
-            "model": ModelTier.from_any(model, models=models),
-            "models": models,
-            "title": title,
-            "profile": profile,
-            "binary_path": binary_path,
-            "timeout_seconds": timeout_seconds,
-            "app_data_dir": resolve_app_data_dir(app_data_dir),
-            "active_project": active_project,
-            "system_instructions": system_instructions,
-            "capabilities": capabilities
-            or types.CapabilitiesConfig(enabled_tools=types.BuiltinTools.read_only()),
-            "tools": tools or [],
-            "policies": policies or [],
-            "hooks": hooks or [],
-            "triggers": triggers or [],
-            "mcp_servers": mcp_servers or [],
-            "workspaces": ws_list,
-            "conversation_id": conversation_id,
-            "session_continuation_mode": session_continuation_mode,
-            "response_schema": response_schema,
-            "skills_paths": skills_paths or [],
-        }
-        init_data.update({k: v for k, v in kwargs.items() if v is not None})
-        super().__init__(**init_data)
-
-    def eval(self, thinking_level: Optional[types.ThinkingLevel] = None):  # type: ignore[override]
-        """Evaluation presets; thinking level is not configurable over agentapi."""
-        return super().eval(thinking_level=None)
-
-    def create_strategy(
-        self,
-        *,
-        tool_runner: Any,
-        hook_runner: Any,
-    ) -> connection.ConnectionStrategy:
-        """Instantiates the AgentAPIConnectionStrategy for this configuration."""
-        from gravitron.connections.agentapi_connection import AgentAPIConnectionStrategy
-
-        return AgentAPIConnectionStrategy(
-            config=self,
-            tool_runner=tool_runner,
-            hook_runner=hook_runner,
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _normalize_inputs(cls, data: Any) -> Any:
+        """Apply gravitron defaults/coercions to keyword input."""
+        if not isinstance(data, dict):
+            return data
+        data = {k: v for k, v in data.items() if v is not None}
+        data["model"] = ModelTier.from_any(data.get("model"), models=data.get("models"))
+        data["app_data_dir"] = resolve_app_data_dir(data.get("app_data_dir"))
+        data.setdefault(
+            "capabilities",
+            types.CapabilitiesConfig(enabled_tools=types.BuiltinTools.read_only()),
         )
-
-
-class GravitronAgentConfig(AgentAPIAgentConfig):
-    """Canonical Gravitron config; drop-in replacement for ``LocalAgentConfig``."""
+        for key in _LIST_FIELDS:
+            data[key] = list(data.get(key) or [])
+        if not data["workspaces"] and data.get("active_project"):
+            data["workspaces"] = [data["active_project"]]
+        return data
 
     @classmethod
     def from_local_config(cls, config: connection.AgentConfig) -> "GravitronAgentConfig":
@@ -196,9 +142,28 @@ class GravitronAgentConfig(AgentAPIAgentConfig):
             **data,
         )
 
+    def eval(self, thinking_level: Optional[types.ThinkingLevel] = None):  # type: ignore[override]
+        """Evaluation presets; thinking level is not configurable over agentapi."""
+        return super().eval(thinking_level=None)
 
-# Drop-in alias: ``from gravitron import LocalAgentConfig``.
+    def create_strategy(
+        self,
+        *,
+        tool_runner: Any,
+        hook_runner: Any,
+    ) -> connection.ConnectionStrategy:
+        """Instantiates the AgentAPIConnectionStrategy for this configuration."""
+        from gravitron.connections.agentapi_connection import AgentAPIConnectionStrategy
+
+        return AgentAPIConnectionStrategy(
+            config=self,
+            tool_runner=tool_runner,
+            hook_runner=hook_runner,
+        )
+
+
+# Drop-in aliases: ``from gravitron import LocalAgentConfig`` etc.
+AgentAPIAgentConfig = GravitronAgentConfig
 LocalAgentConfig = GravitronAgentConfig
 
-AgentAPIAgentConfig.model_rebuild()
 GravitronAgentConfig.model_rebuild()

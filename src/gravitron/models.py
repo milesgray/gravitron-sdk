@@ -48,17 +48,6 @@ class ModelTier(str, Enum):
         return cls.FLASH
 
 
-class NewConversationRequest(BaseModel):
-    """Payload specification for creating a new agent conversation via agentapi."""
-    model_config = ConfigDict(extra="ignore")
-
-    prompt: str = Field(..., description="Prompt or instruction to initiate the agent conversation")
-    model: ModelTier = Field(default=ModelTier.FLASH, description="LLM capability tier (flash_lite, flash, pro)")
-    title: Optional[str] = Field(default=None, description="Optional title label for the conversation session")
-    profile: Optional[str] = Field(default=None, description="Optional agent profile configuration name")
-    timeout_seconds: int = Field(default=120, description="Maximum execution timeout before cancelling subprocess")
-
-
 class ConversationResponse(BaseModel):
     """Standardized response schema when creating or invoking a conversation."""
     model_config = ConfigDict(extra="ignore")
@@ -70,16 +59,6 @@ class ConversationResponse(BaseModel):
     raw_output: str = Field(default="", description="Unmodified stdout from the agentapi process")
     timed_out: bool = Field(default=False, description="True if the agentapi process exceeded its timeout")
     returncode: Optional[int] = Field(default=None, description="Exit code returned by the agentapi process")
-
-
-class SendMessageRequest(BaseModel):
-    """Payload specification for sending a message to an active conversation."""
-    model_config = ConfigDict(extra="ignore")
-
-    recipient_id: str = Field(..., description="Unique conversation UUID or agent recipient identifier")
-    content: str = Field(..., description="Message text or instructions sent to the agent")
-    title: Optional[str] = Field(default=None, description="Optional display title for the message")
-    timeout_seconds: int = Field(default=120, description="Maximum execution timeout before cancelling subprocess")
 
 
 class SendMessageResponse(BaseModel):
@@ -114,28 +93,6 @@ class ConversationMetadata(BaseModel):
     created_at: Optional[str] = Field(default=None, description="Session creation timestamp string")
     workspaces: List[WorkspaceMetadata] = Field(default_factory=list, description="Workspaces associated with the conversation")
     raw_json: Dict[str, Any] = Field(default_factory=dict, description="Raw metadata payload returned by the CLI")
-
-
-class AgentAPISessionMode(str, Enum):
-    """Session continuation mode for AgentAPI connections."""
-    CREATE_ONLY = "create_only"
-    RESUME = "resume"
-    CREATE_OR_RESUME = "create_or_resume"
-
-
-class AgentAPIProcessConfig(BaseModel):
-    """Execution options for local agentapi process invocations."""
-    model_config = ConfigDict(arbitrary_types_allowed=True, extra="ignore")
-
-    binary_path: Optional[str] = Field(default=None, description="Explicit path to agentapi binary")
-    model: ModelTier = Field(default=ModelTier.FLASH, description="Antigravity model tier")
-    title: Optional[str] = Field(default=None, description="Human-readable conversation title")
-    profile: Optional[str] = Field(default=None, description="Agent execution profile")
-    timeout_seconds: int = Field(default=120, ge=5, le=600, description="Command execution timeout")
-    app_data_dir: Optional[str] = Field(
-        default=None,
-        description="Root application data directory housing brain transcripts"
-    )
 
 
 class TranscriptStepRecord(BaseModel):
