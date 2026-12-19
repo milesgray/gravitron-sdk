@@ -12,3 +12,4 @@ concept.db
 *.lock
 .env
 *.db
+!uv.lock

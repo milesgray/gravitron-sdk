@@ -40,6 +40,7 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gravitron"]
+exclude = ["**/*_test.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src"]
