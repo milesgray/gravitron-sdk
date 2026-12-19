@@ -219,6 +219,11 @@ class AgentAPIConnection(connection.Connection):
         while not self._is_idle:
             await asyncio.sleep(0.05)
 
+    async def disconnect(self) -> None:
+        """Disconnects the session: cancels any active turn and releases resources."""
+        await self.cancel()
+        self._streamer = None
+
     async def cancel(self) -> None:
         """Cancels the active turn in progress."""
         task = self._active_task
@@ -247,6 +252,11 @@ class AgentAPIConnectionStrategy(connection.ConnectionStrategy):
         self._binary_path: Optional[str] = None
         self._connection: Optional[AgentAPIConnection] = None
 
+    @property
+    def debug_config(self) -> Optional[connection.DebugConfig]:
+        """Returns the debug configuration for this strategy, or None."""
+        return getattr(self._config, "debug_config", None)
+
     def connect(self) -> connection.Connection:
         """Returns the established Connection."""
         if not self._connection:
@@ -270,6 +280,10 @@ class AgentAPIConnectionStrategy(connection.ConnectionStrategy):
         )
         self._binary_path = client.binary_path
 
+        debug_config = self.debug_config
+        if debug_config is not None:
+            debug_config.apply_logging()
+
         workspace = None
         if getattr(self._config, "workspaces", None) and len(self._config.workspaces) > 0:
             workspace = self._config.workspaces[0]
@@ -277,6 +291,8 @@ class AgentAPIConnectionStrategy(connection.ConnectionStrategy):
             workspace = self._config.active_project
         elif getattr(self._config, "project_path", None):
             workspace = self._config.project_path
+        if workspace:
+            workspace = connection.normalize_workspace_path(workspace)
 
         self._connection = AgentAPIConnection(
             binary_path=self._binary_path,
@@ -286,7 +302,7 @@ class AgentAPIConnectionStrategy(connection.ConnectionStrategy):
             profile=getattr(self._config, "profile", None),
             timeout_seconds=getattr(self._config, "timeout_seconds", 120),
             conversation_id=getattr(self._config, "conversation_id", None),
-            debug_config=getattr(self._config, "debug_config", None),
+            debug_config=debug_config,
             plugin_slug=plugin_slug,
             agent_id=agent_id,
             workspace=workspace,
@@ -297,5 +313,7 @@ class AgentAPIConnectionStrategy(connection.ConnectionStrategy):
     async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         """Tears down the connection and cancels active processes."""
         if self._connection:
-            await self._connection.cancel()
-            self._connection = None
+            try:
+                await self._connection.disconnect()
+            finally:
+                self._connection = None

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import AsyncIterator, List, Optional, Dict, Any
 
 from google.antigravity import types
+from google.antigravity.connections import connection as _connection
 from gravitron.models import TranscriptStepRecord
 
 logger = logging.getLogger("Gravitron.TranscriptStreamer")
@@ -132,6 +133,8 @@ class TranscriptStreamer:
                 )
 
         return types.Step(
+            id=_connection.make_step_id(self.conversation_id, record.step_index),
+            trajectory_id=self.conversation_id,
             step_index=record.step_index,
             source=source,
             type=step_type,
