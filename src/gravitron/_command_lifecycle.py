@@ -11,6 +11,8 @@ Sync and async entry points differ only in how the runner is called.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
 from enum import Enum
 from typing import Any, Callable, Optional, Tuple
@@ -69,6 +71,8 @@ class CommandOutcome(BaseModel):
         return self.status == OutcomeStatus.TIMEOUT
 
 
+logger = logging.getLogger(__name__)
+
 TelemetrySink = Callable[..., None]
 
 
@@ -91,14 +95,14 @@ class CommandLifecycle:
         invocation, failed = self._build(spec, build)
         if invocation is None:
             return failed  # type: ignore[return-value]
-        t0 = time.time()
+        t0 = time.monotonic()
         result: Optional[ProcessResult] = None
         exc: Optional[BaseException] = None
         try:
             result = self._runner.run(invocation)
         except Exception as e:  # TimeoutError handled in _settle
             exc = e
-        return self._settle(spec, result, exc, (time.time() - t0) * 1000)
+        return self._settle(spec, result, exc, (time.monotonic() - t0) * 1000)
 
     async def run_async(
         self, spec: CommandSpec, build: Callable[[], ProcessInvocation]
@@ -106,14 +110,14 @@ class CommandLifecycle:
         invocation, failed = self._build(spec, build)
         if invocation is None:
             return failed  # type: ignore[return-value]
-        t0 = time.time()
+        t0 = time.monotonic()
         result: Optional[ProcessResult] = None
         exc: Optional[BaseException] = None
         try:
             result = await self._runner.run_async(invocation)
         except Exception as e:
             exc = e
-        return self._settle(spec, result, exc, (time.time() - t0) * 1000)
+        return self._settle(spec, result, exc, (time.monotonic() - t0) * 1000)
 
     def _build(
         self, spec: CommandSpec, build: Callable[[], ProcessInvocation]
@@ -130,7 +134,7 @@ class CommandLifecycle:
         exc: Optional[BaseException],
         duration_ms: float,
     ) -> CommandOutcome:
-        if isinstance(exc, TimeoutError):
+        if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
             result, exc = ProcessResult(returncode=124, timed_out=True), None
         outcome = self._classify(spec, result, exc, duration_ms)
         self._record_outcome(spec, outcome)
@@ -181,7 +185,10 @@ class CommandLifecycle:
                 kwargs["conversation_id"] = outcome.conversation_id
         else:
             kwargs["conversation_id"] = spec.recipient_id
-        self._record(**kwargs)
+        try:
+            self._record(**kwargs)
+        except Exception:
+            logger.exception("telemetry sink failed for %s", spec.kind.value)
 
 
 def to_conversation_response(outcome: CommandOutcome) -> ConversationResponse:
