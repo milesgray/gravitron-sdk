@@ -13,7 +13,7 @@ import sqlite3
 import threading
 from typing import List, Optional
 
-from gravitron_sdk.telemetry.models import (
+from gravitron.telemetry.models import (
     AgentTelemetrySummary,
     GlobalTelemetrySummary,
     GranularMetricRecord,

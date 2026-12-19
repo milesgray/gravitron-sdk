@@ -19,21 +19,21 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar, Un
 
 from pydantic import BaseModel
 
-from gravitron_sdk.history import AgentHistoryManager
-from gravitron_sdk.models import (
+from gravitron.history import AgentHistoryManager
+from gravitron.models import (
     ConversationMetadata,
     ConversationResponse,
     ModelTier,
     SendMessageResponse,
     WorkspaceMetadata,
 )
-from gravitron_sdk.process_runner import (
+from gravitron.process_runner import (
     ProcessInvocation,
     ProcessResult,
     ProcessRunner,
     SubprocessRunner,
 )
-from gravitron_sdk.telemetry import TelemetryCollector, TelemetryEventStatus
+from gravitron.telemetry import TelemetryCollector, TelemetryEventStatus
 
 T = TypeVar("T", bound=BaseModel)
 logger = logging.getLogger("Antigravity.AgentAPI")

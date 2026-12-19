@@ -1,14 +1,14 @@
 from google.antigravity import LocalAgentConfig as UpstreamLocalAgentConfig
 from google.antigravity.hooks import policy
 
-from gravitron_sdk.models import ModelTier
-from gravitron_sdk.connections.agentapi_config import (
+from gravitron.models import ModelTier
+from gravitron.connections.agentapi_config import (
     AgentAPIAgentConfig,
     GravitronAgentConfig,
     LocalAgentConfig,
 )
-from gravitron_sdk.connections.agentapi_connection import AgentAPIConnectionStrategy
-from gravitron_sdk.connections.transcript_streamer import TranscriptStreamer
+from gravitron.connections.agentapi_connection import AgentAPIConnectionStrategy
+from gravitron.connections.transcript_streamer import TranscriptStreamer
 
 
 def test_drop_in_local_agent_config_accepts_all_upstream_params():

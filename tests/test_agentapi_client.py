@@ -7,10 +7,10 @@ import os
 import socket
 from pathlib import Path
 
-from gravitron_sdk.client import AgentAPIClient, resolve_live_antigravity_env
-from gravitron_sdk.models import ModelTier
-from gravitron_sdk.process_runner import FakeProcessRunner, ProcessInvocation, ProcessResult
-from gravitron_sdk.telemetry.quota import fetch_agy_usage
+from gravitron.client import AgentAPIClient, resolve_live_antigravity_env
+from gravitron.models import ModelTier
+from gravitron.process_runner import FakeProcessRunner, ProcessInvocation, ProcessResult
+from gravitron.telemetry.quota import fetch_agy_usage
 
 
 def test_is_runnable_binary_skips_stale_wrapper(tmp_path: Path):

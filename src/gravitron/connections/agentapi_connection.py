@@ -17,9 +17,9 @@ from typing import Any, Optional, Sequence
 
 from google.antigravity import types
 from google.antigravity.connections import connection
-from gravitron_sdk.client import AgentAPIClient
-from gravitron_sdk.connections.transcript_streamer import TranscriptStreamer
-from gravitron_sdk.process_runner import ProcessRunner
+from gravitron.client import AgentAPIClient
+from gravitron.connections.transcript_streamer import TranscriptStreamer
+from gravitron.process_runner import ProcessRunner
 
 logger = logging.getLogger("Gravitron.AgentAPIConnection")
 

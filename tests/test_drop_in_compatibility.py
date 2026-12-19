@@ -1,8 +1,8 @@
 import google.antigravity as upstream_agy
 import pytest
 
-import gravitron_sdk as agy
-from gravitron_sdk import (
+import gravitron as agy
+from gravitron import (
     Agent,
     AgentAPIAgentConfig,
     BuiltinTools,

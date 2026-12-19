@@ -3,7 +3,7 @@ requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "gravitron-sdk"
+name = "gravitron"
 version = "0.1.0"
 description = "Drop-in AgentAPI connection strategy and reactive trigger SDK for Google Antigravity — use your personal Antigravity IDE quota with the official Antigravity Python SDK."
 readme = "README.md"
@@ -39,7 +39,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/gravitron_sdk"]
+packages = ["src/gravitron"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
