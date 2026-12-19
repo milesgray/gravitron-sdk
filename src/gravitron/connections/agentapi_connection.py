@@ -92,7 +92,6 @@ class AgentAPIConnection(connection.Connection):
         self._turn_stop_event = asyncio.Event()
         self._streamer: Optional[TranscriptStreamer] = None
         self._last_stop_reason = types.StopReason.UNSPECIFIED
-        self._step_queue: asyncio.Queue[types.Step | None] = asyncio.Queue()
         self._turn_start_time = 0.0
         self._last_prompt_text = ""
 

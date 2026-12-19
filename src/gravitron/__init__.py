@@ -26,7 +26,6 @@ from gravitron.connections.agentapi_connection import (
     AgentAPIConnectionStrategy,
 )
 from gravitron.connections.transcript_streamer import TranscriptStreamer
-from gravitron.context7 import Context7Client
 from gravitron.models import ModelTier
 from gravitron.process_runner import (
     FakeProcessRunner,
@@ -65,7 +64,6 @@ _GRAVITRON_EXPORTS = [
     "SubprocessRunner",
     "resolve_live_antigravity_env",
     "TranscriptStreamer",
-    "Context7Client",
     "Conversation",
     "every",
     "on_file_change",

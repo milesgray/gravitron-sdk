@@ -16,7 +16,6 @@ from gravitron import (
     AgentAPIClient,
     AgentAPIConnection,
     AgentAPIConnectionStrategy,
-    Context7Client,
     FakeProcessRunner,
     ProcessResult,
     TranscriptStreamer,
@@ -224,15 +223,6 @@ class TestAgentAPIConnection(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(conn.is_idle)
         await conn.cancel()
         self.assertTrue(conn.is_idle)
-
-
-class TestContext7Client(unittest.TestCase):
-    """Tests for the Context 7 documentation grounding client."""
-
-    def test_resolve_library(self):
-        client = Context7Client()
-        self.assertEqual(client.resolve_library("antigravity"), "/google/antigravity")
-        self.assertEqual(client.resolve_library("fastapi"), "/fastapi")
 
 
 class TestAgentIntegration(unittest.TestCase):
